@@ -21,6 +21,7 @@
 
 import * as THREE from "three";
 import maplibregl from "maplibre-gl";
+import { projectionLocale } from "./projection-locale";
 import type { GrilleSursol } from "../core/sursol-lidar";
 import { COULEUR_CONTOUR_3D } from "./contours3d";
 
@@ -375,7 +376,7 @@ export function creerCoucheBati3D(id: string): CoucheBati3D {
     const { g, bats, lat0, lon0 } = donnees;
     origine = maplibregl.MercatorCoordinate.fromLngLat([lon0, lat0], 0);
     echelle = origine.meterInMercatorCoordinateUnits();
-    const mLat = 110_540, mLon = 111_320 * Math.cos((lat0 * Math.PI) / 180);
+    const P = projectionLocale(lat0, lon0);
 
     // Emprises en mètres Mercator, et surface totale pour choisir l'agrégation.
     const anneaux = bats.map((b) => b.ring.map(([lo, la]) => versMerc(lo, la)));
@@ -508,8 +509,8 @@ export function creerCoucheBati3D(id: string): CoucheBati3D {
 
     // Coordonnées locales des coins de pixels.
     const xCol = new Float64Array(W + 1), zRow = new Float64Array(H + 1);
-    for (let i = 0; i <= W; i++) xCol[i] = (((g.x0 + i * px) / C) * 180 - lon0) * mLon;
-    for (let j = 0; j <= H; j++) zRow[j] = -(((Math.atan(Math.exp(((g.y0 - j * px) / C) * Math.PI)) * 360) / Math.PI - 90) - lat0) * mLat;
+    for (let i = 0; i <= W; i++) xCol[i] = P.x(((g.x0 + i * px) / C) * 180);
+    for (let j = 0; j <= H; j++) zRow[j] = P.z((Math.atan(Math.exp(((g.y0 - j * px) / C) * Math.PI)) * 360) / Math.PI - 90);
 
     // Unités du maillage : le bâtiment entier (LiDAR brut) ou chacun de ses pans (pans plans).
     let idm: Int32Array = idg;
@@ -564,7 +565,7 @@ export function creerCoucheBati3D(id: string): CoucheBati3D {
     };
     // Contours en mètres locaux : les sommets du bord sont recalés sur le
     // contour BD TOPO (retours du 23/11 : façades en biais en escalier).
-    const contours = bats.map((b) => b.ring.map(([lo, la]) => [(lo - lon0) * mLon, -(la - lat0) * mLat] as [number, number]));
+    const contours = bats.map((b) => b.ring.map(([lo, la]) => [P.x(lo), P.z(la)] as [number, number]));
     const auBord = (ci: number, cj: number, k: number) => {
       for (const [i, j] of [[ci - 1, cj - 1], [ci, cj - 1], [ci - 1, cj], [ci, cj]])
         if (i < 0 || j < 0 || i >= W || j >= H || idg[j * W + i] !== k) return true;

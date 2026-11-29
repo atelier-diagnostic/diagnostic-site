@@ -61,7 +61,7 @@ const DEPARTS: Depart[] = [
   },
   {
     nom: "Mobilités centre-ville",
-    actives: { fond: 0.8, bati: 0.6, isochrones: 0.35, equipements: 1 },
+    actives: { fond: 0.8, bati: 0.6, isochrones: 0.35, equipements: 1, tc: 0.9 },
     reglages: { fond: "compose", colo: "neutre", mode: "2d" },
     coches: { ...COMPOSE, "photo-dessous": false },
   },

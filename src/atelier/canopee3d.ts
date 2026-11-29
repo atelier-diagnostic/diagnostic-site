@@ -11,6 +11,7 @@
 
 import * as THREE from "three";
 import maplibregl from "maplibre-gl";
+import { projectionLocale } from "./projection-locale";
 import type { CanopeeLidar } from "../core/canopee-lidar";
 
 const MAX_SOMMETS = 320_000;
@@ -61,7 +62,7 @@ export function creerCoucheCanopee3D(id: string): CoucheCanopee3D {
     const { s, lat0, lon0 } = donnees;
     origine = maplibregl.MercatorCoordinate.fromLngLat([lon0, lat0], 0);
     echelle = origine.meterInMercatorCoordinateUnits();
-    const mLat = 110_540, mLon = 111_320 * Math.cos((lat0 * Math.PI) / 180);
+    const P = projectionLocale(lat0, lon0);
     // Sous-échantillonnage si la grille est trop grande.
     const pas = Math.max(1, Math.ceil(Math.sqrt((s.largeur * s.hauteur) / MAX_SOMMETS)));
     const W = Math.ceil(s.largeur / pas), H = Math.ceil(s.hauteur / pas);
@@ -174,7 +175,7 @@ export function creerCoucheCanopee3D(id: string): CoucheCanopee3D {
     for (let j = 0; j < H; j++)
       for (let i = 0; i < W; i++) {
         const g = j * W + i, v = lis[g];
-        const x = (lonDe(i) - lon0) * mLon, z = -(latDe(j) - lat0) * mLat, y0 = solEn(i, j);
+        const x = P.x(lonDe(i)), z = P.z(latDe(j)), y0 = solEn(i, j);
         if (v) {
           const hb = v * BASE;
           const rayonArrondi = Math.max(1, 0.15 * v) / pasM;

@@ -6,6 +6,7 @@
 
 import * as THREE from "three";
 import maplibregl from "maplibre-gl";
+import { projectionLocale } from "./projection-locale";
 
 /** Gris clair des arêtes. */
 export const COULEUR_CONTOUR_3D = 0xa6a6a6;
@@ -45,7 +46,7 @@ export function creerCoucheContours3D(id: string): CoucheContours3D {
     const { bats, lat0, lon0 } = donnees;
     origine = maplibregl.MercatorCoordinate.fromLngLat([lon0, lat0], 0);
     echelle = origine.meterInMercatorCoordinateUnits();
-    const mLat = 110_540, mLon = 111_320 * Math.cos((lat0 * Math.PI) / 180);
+    const P = projectionLocale(lat0, lon0);
     const pos: number[] = [];
     for (const b of bats) {
       let ring = b.ring;
@@ -66,7 +67,7 @@ export function creerCoucheContours3D(id: string): CoucheContours3D {
       // Toit très légèrement relevé : l'arête reste devant la face du toit.
       const haut = toit + 0.06;
       // Repère local : x vers l'est, y vers le haut, z vers le sud (comme bati3d).
-      const pts = ring.map(([lo, la]) => [(lo - lon0) * mLon, -(la - lat0) * mLat] as [number, number]);
+      const pts = ring.map(([lo, la]) => [P.x(lo), P.z(la)] as [number, number]);
       for (let k = 0; k < pts.length; k++) {
         const [x1, z1] = pts[k], [x2, z2] = pts[(k + 1) % pts.length];
         pos.push(x1, haut, z1, x2, haut, z2); // arête du toit

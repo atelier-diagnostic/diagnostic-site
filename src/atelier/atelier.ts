@@ -226,7 +226,8 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   /** Fond composé posé sur la photo aérienne (le fond opaque IGN s'efface). */
   let photoDessous = false;
   /** Réglages propres à la photo aérienne (0-1) : opacité sous le composé, couleurs, éclaircissement. */
-  const photo = { opacite: 1, couleurs: 1, eclaircir: 0 };
+  /** Réglages propres de la photo dessous, et opacité propre des noms du Plan IGN (29/11). */
+  const photo = { opacite: 1, couleurs: 1, eclaircir: 0, noms: 1 };
   const themesIgn = new Map<ThemeIgn, boolean>(THEMES_IGN.map((t) => [t.id, t.actif]));
   let couchesIgn: CoucheIgn[] | null = null;
 
@@ -249,6 +250,8 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           <div class="at-themes-ign" hidden>
             <label class="at-chip at-chip-fort"><input type="checkbox" data-photo-dessous> Photo aérienne dessous</label>
             ${THEMES_IGN.map((t) => `<label class="at-chip"><input type="checkbox" data-theme-ign="${t.id}" ${t.actif ? "checked" : ""}> ${t.titre}</label>`).join("")}
+            <label class="at-opacite at-opacite-noms" title="Opacité des noms (rues, lieux, quartiers), indépendante de celle du fond"><span>Noms</span>
+              <input type="range" data-photo="noms" min="0" max="100" step="5" value="100" aria-label="Opacité des noms du Plan IGN"><output>100 %</output></label>
           </div>`
         : c.id === "cadastre"
           ? `<div class="segmented seg-sm" role="group" aria-label="Numéros de parcelle">
@@ -889,7 +892,8 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         if (!map.getLayer(c.layer.id)) continue;
         const theme = themesIgn.get(c.theme) && !(photoDessous && c.theme === "fond");
         map.setLayoutProperty(c.layer.id, "visibility", e.actif && fond === "compose" && theme ? "visible" : "none");
-        for (const prop of OPACITE[c.layer.type] ?? []) map.setPaintProperty(c.layer.id, prop, e.opacite);
+        // Les noms ont leur propre opacité, indépendante de la réglette du fond.
+        for (const prop of OPACITE[c.layer.type] ?? []) map.setPaintProperty(c.layer.id, prop, c.theme === "noms" ? photo.noms : e.opacite);
       }
     }
     for (const lid of couchesMap(id)) {

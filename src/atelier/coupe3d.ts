@@ -8,6 +8,7 @@
 
 import * as THREE from "three";
 import maplibregl from "maplibre-gl";
+import { projectionLocale } from "./projection-locale";
 
 export interface DonneesCoupe3D {
   /** Points du tracé (lon, lat), du sol affiché (m, exagération comprise). */
@@ -77,9 +78,9 @@ export function creerCoucheCoupe3D(id: string): CoucheCoupe3D {
     const a = d.points[0];
     origine = maplibregl.MercatorCoordinate.fromLngLat([a.lon, a.lat], 0);
     echelle = origine.meterInMercatorCoordinateUnits();
-    const cos = Math.cos((a.lat * Math.PI) / 180);
-    // Repère local : x = est, y = haut, z = sud (comme la course du soleil).
-    const loc = (lon: number, lat: number): [number, number] => [(lon - a.lon) * 111_320 * cos, -(lat - a.lat) * 110_540];
+    // Repère local : x = est, y = haut, z = sud (comme la course du soleil), en Mercator exact.
+    const P = projectionLocale(a.lat, a.lon);
+    const loc = (lon: number, lat: number): [number, number] => [P.x(lon), P.z(lat)];
     const xs = d.points.map((p) => loc(p.lon, p.lat));
     const sols = d.points.map((p) => p.sol);
     const hMax = Math.max(0, ...d.batiments.map((b) => b.h));

@@ -43,6 +43,8 @@ import { creerCoucheCoupe3D } from "./coupe3d";
 import { creerCoucheCanopee3D } from "./canopee3d";
 import { creerCoucheBati3D, type BilanBati3D } from "./bati3d";
 import { creerCoucheContours3D } from "./contours3d";
+import { chargerTransports, COULEURS_MODES, LIBELLES_MODES, type ModeTc } from "./transports";
+import { scenesEte, statsLst, tuilesLst, datePassage, RAMPE_LST, type SceneLandsat } from "../core/landsat-lst";
 import { grilleSursol } from "../core/sursol-lidar";
 import { analyserCanopee, CLASSES_HAUTEUR, type CanopeeLidar } from "../core/canopee-lidar";
 import { calculerProfil, dessinerProfil, vuAuDela, penteEn, profilCsv, distanceM, COULEURS_ECRAN, COULEURS_EXPORT, EXAGERATIONS_COUPE, type Profil, type ExagCoupe } from "./coupe";
@@ -257,6 +259,9 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
               <button type="button" data-parcelles="sans" aria-pressed="true">Sans aplat</button>
               <button type="button" data-parcelles="aplat" aria-pressed="false">Parcelles colorées</button>
             </div>`
+        : c.id === "lst"
+          ? `<label class="at-lst-scene"><span>Scène</span><select data-lst-scene disabled aria-label="Date de la scène Landsat"><option>à charger</option></select></label>
+            <div class="at-lst-legende" data-lst-legende hidden></div>`
         : c.id === "cosia"
           ? `<div class="segmented seg-sm" role="group" aria-label="Millésime CoSIA">
               ${(Object.keys(COSIA) as MillesimeCosia[]).map((m) => `<button type="button" data-cosia="${m}" aria-pressed="${m === millesime}">${m}</button>`).join("")}
@@ -508,6 +513,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         perimetre: vecteur(),
         "perimetre-projet": vecteur(),
         "perimetre-selection": vecteur(),
+        tc: vecteur(),
         carroyage: vecteur(),
         courbes: vecteur(),
         isochrones: vecteur(),
@@ -617,7 +623,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           type: "circle",
           source: "arbres",
           paint: {
-            "circle-color": "#3f8f3a",
+            "circle-color": ["case", ["get", "resineux"], "#2b5a38", "#74a548"],
             "circle-opacity": 0.85,
             "circle-stroke-color": "#ffffff",
             "circle-stroke-width": 1,
@@ -660,6 +666,66 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
             "circle-stroke-width": 1.2,
             "circle-opacity": 1,
           },
+        },
+        // Transports en commun : lignes (bus dessous), arrêts, numéros de ligne, noms d'arrêts.
+        {
+          id: "tc-lignes",
+          type: "line",
+          source: "tc",
+          filter: ["==", ["get", "genre"], "ligne"],
+          layout: { visibility: "none", "line-join": "round", "line-cap": "round" },
+          paint: {
+            "line-color": ["get", "couleur"],
+            "line-width": ["match", ["get", "mode"], "bus", 2, "tram", 3, 3.5],
+            "line-opacity": 0.9,
+          },
+        },
+        {
+          id: "tc-refs",
+          type: "symbol",
+          source: "tc",
+          filter: ["all", ["==", ["get", "genre"], "ligne"], ["!=", ["get", "ref"], ""]],
+          minzoom: 14,
+          layout: {
+            visibility: "none",
+            "symbol-placement": "line",
+            "symbol-spacing": 280,
+            "text-field": ["get", "ref"],
+            "text-font": ["Source Sans Pro Bold"],
+            "text-size": 10.5,
+            "text-allow-overlap": false,
+          },
+          paint: { "text-color": ["get", "couleur"], "text-halo-color": "rgba(255,255,255,0.95)", "text-halo-width": 2 },
+        },
+        {
+          id: "tc-arrets",
+          type: "circle",
+          source: "tc",
+          filter: ["==", ["get", "genre"], "arret"],
+          layout: { visibility: "none" },
+          paint: {
+            "circle-color": "#ffffff",
+            "circle-stroke-color": ["get", "couleur"],
+            "circle-stroke-width": ["match", ["get", "mode"], "bus", 1.6, 2.4],
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, ["match", ["get", "mode"], "bus", 1.6, 3], 17, ["match", ["get", "mode"], "bus", 4, 6]],
+          },
+        },
+        {
+          id: "tc-noms",
+          type: "symbol",
+          source: "tc",
+          filter: ["all", ["==", ["get", "genre"], "arret"], ["!=", ["get", "nom"], ""]],
+          minzoom: 16,
+          layout: {
+            visibility: "none",
+            "text-field": ["get", "nom"],
+            "text-font": ["Source Sans Pro Regular"],
+            "text-size": 9.5,
+            "text-offset": [0, 1.1],
+            "text-anchor": "top",
+            "text-allow-overlap": false,
+          },
+          paint: { "text-color": "#3a3a3c", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.2 },
         },
         {
           id: "courbes",
@@ -795,6 +861,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (id === "courbes") return ["courbes", "courbes-cotes"];
     if (id === "isochrones") return ["isochrones", "isochrones-ligne", "isochrones-cotes"];
     if (id === "equipements") return ["equipements"];
+    if (id === "tc") return ["tc-lignes", "tc-refs", "tc-arrets", "tc-noms"];
     if (id === "patrimoine-mh") return ["patrimoine-abords", "patrimoine-mh", "patrimoine-noms"];
     if (id === "patrimoine-sites") return ["patrimoine-sites", "patrimoine-sites-ligne"];
     if (id === "patrimoine-spr") return ["patrimoine-spr", "patrimoine-spr-ligne"];
@@ -854,6 +921,8 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       if (lid === "arbres") map.setPaintProperty(lid, "circle-stroke-opacity", e.opacite);
       if (lid === "courbes-cotes") map.setPaintProperty(lid, "text-opacity", e.opacite);
       if (lid === "equipements") map.setPaintProperty(lid, "circle-stroke-opacity", e.opacite);
+      if (lid === "tc-arrets") map.setPaintProperty(lid, "circle-stroke-opacity", e.opacite);
+      if (lid === "tc-refs" || lid === "tc-noms") map.setPaintProperty(lid, "text-opacity", e.opacite);
       if (lid === "cadastre-numeros") map.setPaintProperty(lid, "text-opacity", e.opacite);
     }
     if (id === "bati" && e.actif && mode3d && batiRendu !== "extrude") void chargerBatiLidar();
@@ -864,6 +933,8 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (id === "courbes" && e.actif) void dessinerCourbes();
     if (id === "isochrones" && e.actif) void dessinerIsochrones();
     if (id === "equipements" && e.actif) void dessinerEquipements();
+    if (id === "tc" && e.actif) void dessinerTransports();
+    if (id === "lst" && e.actif) void chargerLst();
     if (id.startsWith("patrimoine-") && e.actif) void dessinerPatrimoine();
     if (id === "repere" && marker) {
       const el = marker.getElement();
@@ -1958,6 +2029,107 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     }
   }
 
+  // --- Transports en commun (OpenStreetMap) ----------------------------------------------
+  let tcPour: SiteContext | null = null;
+  let tcModes: ModeTc[] = [];
+  async function dessinerTransports(): Promise<void> {
+    if (!site || !etat.get("tc")!.actif || tcPour === site) return;
+    const ctx = site;
+    tcPour = ctx;
+    etatCouche("tc", "Lecture des lignes et des arrêts (OpenStreetMap)…");
+    try {
+      const b = await chargerTransports(ctx.lat, ctx.lon, ctx.radiusM ?? 300);
+      if (site !== ctx) return;
+      (map.getSource("tc") as maplibregl.GeoJSONSource).setData(b.geojson);
+      const modes = (["metro", "tram", "train", "bus"] as ModeTc[]).filter((m) => b.lignes[m].length);
+      tcModes = modes;
+      etatCouche(
+        "tc",
+        modes.length
+          ? modes.map((m) => `${LIBELLES_MODES[m]} : ${b.lignes[m].join(", ")}`).join(" · ") + ` — ${b.arrets} arrêt${b.arrets > 1 ? "s" : ""} dans le secteur.`
+          : b.arrets
+            ? `Aucune ligne renseignée dans OpenStreetMap ; ${b.arrets} arrêt${b.arrets > 1 ? "s" : ""}.`
+            : "Aucune ligne ni aucun arrêt renseignés dans OpenStreetMap sur le secteur (ce qui ne prouve pas leur absence).",
+      );
+    } catch {
+      tcPour = null;
+      if (site === ctx) etatCouche("tc", "OpenStreetMap (Overpass) ne répond pas. Réessayer en réactivant la couche.");
+    }
+  }
+  map.on("click", "tc-arrets", (ev) => {
+    if (choixParcelles || trace !== "aucun" || ev.originalEvent === evtCoupe) return;
+    const p = ev.features?.[0]?.properties as { nom?: string; mode?: ModeTc } | undefined;
+    if (!p) return;
+    new maplibregl.Popup({ closeButton: false, maxWidth: "240px" })
+      .setLngLat(ev.lngLat)
+      .setHTML(`<strong>${esc(p.nom || "Arrêt sans nom")}</strong><br>${LIBELLES_MODES[p.mode ?? "bus"]}`)
+      .addTo(map);
+  });
+
+  // --- Température de surface (Landsat) --------------------------------------------------
+  let lstPour: SiteContext | null = null;
+  let lstScenes: SceneLandsat[] = [];
+  let lstInfo: { date: Date; plateforme: string; minC: number; maxC: number; moyenneC: number } | null = null;
+  const selectLst = q<HTMLSelectElement>("[data-lst-scene]");
+  function carreAnalyse(ctx: SiteContext): [number, number][] {
+    const r = Math.max(150, ctx.radiusM ?? 300);
+    const dLat = r / 110_540, dLon = r / (111_320 * Math.cos((ctx.lat * Math.PI) / 180));
+    return [[ctx.lon - dLon, ctx.lat - dLat], [ctx.lon + dLon, ctx.lat - dLat], [ctx.lon + dLon, ctx.lat + dLat], [ctx.lon - dLon, ctx.lat + dLat], [ctx.lon - dLon, ctx.lat - dLat]];
+  }
+  async function afficherSceneLst(ctx: SiteContext, scene: SceneLandsat): Promise<void> {
+    etatCouche("lst", `Lecture de la scène du ${datePassage(scene.date)}…`);
+    const st = await statsLst(scene.id, carreAnalyse(ctx));
+    if (site !== ctx) return;
+    // Étalement sur 2 % – 98 % des pixels du secteur, arrondi au degré.
+    const a = Math.floor(st.p2C), b = Math.max(a + 2, Math.ceil(st.p98C));
+    const url = tuilesLst(scene.id, a, b);
+    if (map.getLayer("lst")) map.removeLayer("lst");
+    if (map.getSource("lst")) map.removeSource("lst");
+    map.addSource("lst", { type: "raster", tiles: [url], tileSize: 256, maxzoom: 14, attribution: "Landsat (USGS/NASA) · Microsoft Planetary Computer" });
+    map.addLayer({ id: "lst", type: "raster", source: "lst", paint: { "raster-opacity": etat.get("lst")!.opacite, "raster-resampling": "nearest", "raster-fade-duration": 0 } }, "cadastre-aplat");
+    appliquer("lst");
+    lstInfo = { date: scene.date, plateforme: scene.plateforme, minC: a, maxC: b, moyenneC: st.moyenneC };
+    const leg = q<HTMLElement>("[data-lst-legende]");
+    leg.innerHTML = `<span class="at-lst-rampe" style="background:linear-gradient(90deg,${RAMPE_LST.join(",")})"></span><span class="at-lst-bornes"><span>${a} °C</span><span>${b} °C</span></span>`;
+    leg.hidden = false;
+    etatCouche(
+      "lst",
+      `${scene.plateforme.replace("landsat-", "Landsat ")}, ${datePassage(scene.date)} (passage du satellite). Surface sur le secteur : ` +
+        `${st.minC.toLocaleString("fr-FR")} à ${st.maxC.toLocaleString("fr-FR")} °C, moyenne ${st.moyenneC.toLocaleString("fr-FR")} °C (${st.pixels} pixels de 30 m).`,
+    );
+  }
+  async function chargerLst(): Promise<void> {
+    if (!site || !etat.get("lst")!.actif || lstPour === site) return;
+    const ctx = site;
+    lstPour = ctx;
+    etatCouche("lst", "Recherche des scènes Landsat d'été peu nuageuses…");
+    try {
+      lstScenes = await scenesEte(ctx.lat, ctx.lon);
+      if (site !== ctx) return;
+      if (!lstScenes.length) {
+        etatCouche("lst", "Aucune scène Landsat d'été assez dégagée sur les quatre dernières années.");
+        return;
+      }
+      selectLst.innerHTML = lstScenes
+        .map((s, k) => `<option value="${k}">${datePassage(s.date).replace(/ à .*/, "")} · ${s.plateforme.replace("landsat-", "L")} · nuages ${s.nuages.toLocaleString("fr-FR")} %</option>`)
+        .join("");
+      selectLst.disabled = false;
+      await afficherSceneLst(ctx, lstScenes[0]);
+    } catch {
+      lstPour = null;
+      if (site === ctx) etatCouche("lst", "Le Planetary Computer (Landsat) ne répond pas. Réessayer en réactivant la couche.");
+    }
+  }
+  selectLst.addEventListener("change", async () => {
+    const s = lstScenes[Number(selectLst.value)];
+    if (!s || !site) return;
+    try {
+      await afficherSceneLst(site, s);
+    } catch {
+      etatCouche("lst", "Scène illisible pour l'instant. Réessayer ou choisir une autre date.");
+    }
+  });
+
   // --- Ville du quart d'heure : équipements dans les isochrones --------------------------
   let equipPour: SiteContext | null = null;
   async function dessinerEquipements(): Promise<void> {
@@ -2299,7 +2471,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         if (site !== ctx) return;
         (map.getSource("arbres") as maplibregl.GeoJSONSource).setData({
           type: "FeatureCollection",
-          features: arbres.map((a) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [a.lon, a.lat] } })),
+          features: arbres.map((a) => ({ type: "Feature", properties: { resineux: !!a.resineux }, geometry: { type: "Point", coordinates: [a.lon, a.lat] } })),
         });
         arbresBruts = { arbres, lat0: ctx.lat, lon0: ctx.lon };
         poserArbres();
@@ -2476,6 +2648,8 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (etat.get("courbes")!.actif) void dessinerCourbes();
     if (etat.get("isochrones")!.actif) void dessinerIsochrones();
     if (etat.get("equipements")!.actif) void dessinerEquipements();
+    if (etat.get("tc")!.actif) void dessinerTransports();
+    if (etat.get("lst")!.actif) void chargerLst();
     if (["patrimoine-mh", "patrimoine-sites", "patrimoine-spr"].some((c) => etat.get(c)!.actif)) void dessinerPatrimoine();
   }
 
@@ -2579,13 +2753,24 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           else it.pastilles = [{ couleur: NEUTRE, libelle: "bâtiment" }];
           it.titre = coloration === "hauteur" ? "Bâtiments par hauteur" : coloration === "usage" ? "Bâtiments par usage" : "Bâtiments";
         }
-        if (c.id === "arbres") it.pastilles = [{ couleur: rendu === "volume" ? "#3a7a30" : "#3f8f3a", libelle: sourceArbres === "lidar" ? "arbre détecté (LiDAR HD)" : "arbre recensé (OSM)" }];
+        if (c.id === "arbres")
+          it.pastilles = [
+            { couleur: "#6f9f45", libelle: sourceArbres === "lidar" ? "feuillu (LiDAR HD, CoSIA)" : "feuillu ou non renseigné (OSM)" },
+            { couleur: "#2b5a38", libelle: sourceArbres === "lidar" ? "résineux (LiDAR HD, CoSIA)" : "résineux (OSM)" },
+          ];
         if (c.id === "vegetation") it.pastilles = [{ couleur: "#5f9e4b", libelle: "zone de végétation" }];
         if (c.id === "cadastre" && aplatParcelles)
           it.pastilles = [
             { couleur: COULEUR_PARCELLES, libelle: "parcelles cadastrées" },
             { couleur: "#ffffff", libelle: "domaine public non cadastré" },
           ];
+        if (c.id === "tc") it.pastilles = tcModes.map((m) => ({ couleur: COULEURS_MODES[m], libelle: `${LIBELLES_MODES[m]} (lignes et arrêts)` }));
+        if (c.id === "lst" && lstInfo) {
+          const { minC, maxC } = lstInfo;
+          const n = RAMPE_LST.length;
+          it.titre = `Température de surface, ${datePassage(lstInfo.date)} (Landsat)`;
+          it.pastilles = RAMPE_LST.map((couleur, k) => ({ couleur, libelle: `${Math.round(minC + ((maxC - minC) * k) / (n - 1))} °C` }));
+        }
         if (c.id === "canopee") it.pastilles = CLASSES_HAUTEUR.map((h) => ({ couleur: h.couleur, libelle: `végétation ${h.titre}` }));
         if (c.id === "ombres") it.pastilles = [{ couleur: "#1f2a44", libelle: `ombres, ${dateInput.value} ${hourInput.value.replace(".25", "h15").replace(".5", "h30").replace(".75", "h45")} h` }];
         if (c.id === "perimetre") it.pastilles = [{ couleur: "#3a3a3c", libelle: `rayon d'analyse${site?.radiusM ? ` (${site.radiusM} m)` : ""}` }];

@@ -380,7 +380,7 @@ export async function exporterSvg(c: ContexteSvg): Promise<{ blob: Blob; ext: "s
         const p = versPage(arbre.lon, arbre.lat);
         if (!dansRect(p, zone)) continue;
         const gb = gabaritArbre(arbre);
-        cercles.push(`<circle cx="${n2(p[0])}" cy="${n2(p[1])}" r="${n2(Math.max(0.1, gb.rayon * mmParM))}" fill="${gb.resineux ? "#2f6b2a" : "#3a7a30"}" fill-opacity="0.85" stroke="#ffffff" stroke-opacity="0.9" stroke-width="${n2(KMM_HAB)}"/>`);
+        cercles.push(`<circle cx="${n2(p[0])}" cy="${n2(p[1])}" r="${n2(Math.max(0.1, gb.rayon * mmParM))}" fill="${gb.resineux ? "#2b5a38" : "#6f9f45"}" fill-opacity="0.85" stroke="#ffffff" stroke-opacity="0.9" stroke-width="${n2(KMM_HAB)}"/>`);
       }
       return cercles.length ? `${ouvrirCalque(ids("Arbres · houppiers"), "houppiers", false)}\n${cercles.join("\n")}\n</g>` : "";
     };

@@ -7,7 +7,7 @@
 
 import { IGN_WMTS, IGN_LAYERS } from "../api/endpoints";
 
-export type Famille = "Fond" | "LiDAR HD" | "Occupation du sol" | "Parcelles" | "Bâti" | "Végétation" | "Soleil" | "Urbanisme" | "Patrimoine" | "Mobilité" | "Risques · Nature" | "Repères";
+export type Famille = "Fond" | "LiDAR HD" | "Occupation du sol" | "Parcelles" | "Bâti" | "Végétation" | "Soleil" | "Chaleur" | "Urbanisme" | "Patrimoine" | "Mobilité" | "Risques · Nature" | "Repères";
 
 export interface CoucheDef {
   id: string;
@@ -287,6 +287,24 @@ export const COUCHES: CoucheDef[] = [
     tuiles: wms(WMS_V, "IGNF_SITES-UNESCO"),
   },
   {
+    id: "lst",
+    famille: "Chaleur",
+    titre: "Température de surface (Landsat)",
+    source: "USGS / NASA Landsat 8-9, Collection 2 niveau 2 (bande thermique), via Microsoft Planetary Computer",
+    active: false,
+    opacite: 0.7,
+    note: "Mesure satellite, pas une simulation : température de la surface vue d'en haut (toits, chaussées, sols, houppiers) au passage du satellite, vers 12 h 20 en été (heure légale). Ce n'est ni la température de l'air ni le confort ressenti. Capteur thermique à 100 m, livré à 30 m : lire des îlots, pas des bâtiments. Scènes d'été peu nuageuses des quatre dernières années ; couleurs étalées sur les valeurs du secteur (2 % à 98 %).",
+  },
+  {
+    id: "tc",
+    famille: "Mobilité",
+    titre: "Transports en commun",
+    source: "OpenStreetMap (lignes et arrêts, via Overpass)",
+    active: false,
+    opacite: 0.9,
+    note: "Lignes de métro, tramway, train et bus qui traversent le secteur, coupées au carré d'analyse, et leurs arrêts. Couleur de la ligne quand OpenStreetMap la renseigne, sinon couleur du mode. Pas d'horaires ni de fréquences : OpenStreetMap décrit le réseau, pas le service.",
+  },
+  {
     id: "isochrones",
     famille: "Mobilité",
     titre: "Isochrones à pied",
@@ -337,7 +355,7 @@ export const COUCHES: CoucheDef[] = [
   { id: "carroyage", famille: "Repères", titre: "Carroyage", source: "Lambert-93 (RGF93)", active: false, opacite: 0.45 },
 ];
 
-export const FAMILLES: Famille[] = ["Fond", "LiDAR HD", "Occupation du sol", "Parcelles", "Bâti", "Végétation", "Soleil", "Urbanisme", "Patrimoine", "Mobilité", "Risques · Nature", "Repères"];
+export const FAMILLES: Famille[] = ["Fond", "LiDAR HD", "Occupation du sol", "Parcelles", "Bâti", "Végétation", "Soleil", "Chaleur", "Urbanisme", "Patrimoine", "Mobilité", "Risques · Nature", "Repères"];
 
 /** Classes de hauteur (m) : rampe séquentielle claire → foncée. */
 export const HAUTEURS = [

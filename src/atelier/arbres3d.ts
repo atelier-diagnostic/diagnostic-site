@@ -11,11 +11,13 @@
 
 import * as THREE from "three";
 import maplibregl from "maplibre-gl";
+import { projectionLocale } from "./projection-locale";
 import type { ArbreOsm } from "../modules/soleil/fetch";
 
-const VERTS = [0x2d6b28, 0x3a7a30, 0x4a8a38, 0x1d5620, 0x557f34];
+/** Verts des feuillus : tendres et frais, façon platane (retour du 29/11), pour trancher avec les résineux. */
+const VERTS = [0x6b9b42, 0x7aa84c, 0x88b259, 0x5e8e3c, 0x729f47];
 /** Verts des pins : plus sombres et plus bleutés. */
-const VERTS_PINS = [0x2c5a33, 0x335f2e, 0x284f2c, 0x3b6a3a];
+const VERTS_PINS = [0x234f32, 0x2b5a38, 0x1f4a2f, 0x30603e];
 /**
  * Plafond de volumes dessinés. Les arbres LiDAR arrivent dans l'ordre de
  * lecture du raster (nord → sud) : au-delà du plafond, on garde les plus
@@ -203,8 +205,7 @@ export function creerCoucheArbres3D(id: string): CoucheArbres3D {
       vider();
       origine = maplibregl.MercatorCoordinate.fromLngLat([lon0, lat0], 0);
       echelle = origine.meterInMercatorCoordinateUnits();
-      const mLat = 110_540;
-      const mLon = 111_320 * Math.cos((lat0 * Math.PI) / 180);
+      const P = projectionLocale(lat0, lon0);
       const liste = arbresADessiner(arbres, lat0, lon0);
 
       // Fût, plus les charpentières des pins (trois pour le parasol, deux pour le pin d'Alep).
@@ -216,8 +217,8 @@ export function creerCoucheArbres3D(id: string): CoucheArbres3D {
       const axeY = new THREE.Vector3(0, 1, 0);
 
       liste.forEach((a) => {
-        const x = (a.lon - lon0) * mLon;
-        const z = -(a.lat - lat0) * mLat;
+        const x = P.x(a.lon);
+        const z = P.z(a.lat);
         const r1 = alea(a.lat, a.lon, 1);
         const r2 = alea(a.lat, a.lon, 2);
         const r3 = alea(a.lat, a.lon, 3);

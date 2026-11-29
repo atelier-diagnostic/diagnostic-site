@@ -18,9 +18,9 @@
 // par défaut), soit 1 px = 25,4 / 150 mm.
 
 import maplibregl from "maplibre-gl";
-import { nordSolaire, encombrement } from "./nord-solaire";
+import { nordSolaire } from "./nord-solaire";
 import {
-  gabarit, emprise, rendre, longueurRonde, ll2merc, MERC,
+  gabarit, emprise, rendre, blocNordEchelle, ll2merc, MERC,
   type Reglages, type Camera3D, type ElementLegende,
 } from "./mise-en-page";
 import type { ArbreOsm } from "../modules/soleil/fetch";
@@ -198,10 +198,9 @@ function habillageSvg(r: Reglages, g: ReturnType<typeof gabarit>, solW: number, 
       ),
     );
   } else {
-    const R = 8 * f;
-    const [, ha, dr] = encombrement(R);
-    const cx = x0 + g.carteW - dr - 2.5 * f;
-    const cy = y0 + ha + 2.5 * f;
+    // Nord solaire et échelle graphique : dans le bandeau, à droite de la légende.
+    const ne = blocNordEchelle(g, r);
+    const { R, cx, cy } = ne;
     const el: string[] = [];
     for (const p of nordSolaire(lat, R)) {
       if (p.t === "ligne") {
@@ -213,10 +212,7 @@ function habillageSvg(r: Reglages, g: ReturnType<typeof gabarit>, solW: number, 
     }
     parts.push(groupe("Nord solaire", el.join("")));
 
-    const mParMm = r.echelle / 1000;
-    const L = longueurRonde(g.carteW * 0.22 * mParMm);
-    const lmm = L / mParMm;
-    const sx = x0 + 5 * f, sy = y0 + g.carteH - 7 * f;
+    const { lmm, sx, sy } = ne;
     const cases = [0, 1, 2, 3]
       .map((k) => `<rect x="${n2(sx + (k * lmm) / 4)}" y="${n2(sy - 1.2 * f)}" width="${n2(lmm / 4)}" height="${n2(1.6 * f)}" fill="${k % 2 === 0 ? "#1d1d1f" : "none"}" stroke="#1d1d1f" stroke-width="${n2(0.2 * f)}"/>`)
       .join("");
@@ -225,8 +221,8 @@ function habillageSvg(r: Reglages, g: ReturnType<typeof gabarit>, solW: number, 
         "Échelle graphique",
         cases +
           txt("0", sx, sy - 2.2 * f, 6.5 * f, { align: "center" }) +
-          txt(L >= 1000 ? `${L / 1000} km` : `${L} m`, sx + lmm, sy - 2.2 * f, 6.5 * f, { align: "center" }) +
-          txt(`1/${r.echelle.toLocaleString("fr-FR").replace(/ | /g, " ")}`, sx + lmm + 4 * f, sy + 0.4 * f, 6.5 * f),
+          txt(ne.texteL, sx + lmm, sy - 2.2 * f, 6.5 * f, { align: "center" }) +
+          txt(ne.texteEchelle, sx + lmm / 2, sy + 3.4 * f, 6.5 * f, { align: "center" }),
       ),
     );
   }
@@ -254,7 +250,7 @@ function habillageSvg(r: Reglages, g: ReturnType<typeof gabarit>, solW: number, 
   );
 
   const lx0 = x0 + colCart + 4 * f;
-  const lw = g.carteW - colCart - 4 * f;
+  const lw = g.carteW - colCart - 4 * f - (cam ? 0 : blocNordEchelle(g, r).colNE + 3 * f);
   const nCol = lw > 160 * f ? 3 : 2;
   const cw = lw / nCol;
   let col = 0;

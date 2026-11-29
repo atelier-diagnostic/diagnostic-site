@@ -49,8 +49,9 @@ export function initMap(el: HTMLElement): L.Map {
   const plan = ignLayer(IGN_LAYERS.plan);
   const ortho = ignLayer(IGN_LAYERS.ortho);
 
-  map = L.map(el, { center: [46.6, 2.5], zoom: 6, layers: [plan] });
-  L.control.layers({ "Plan IGN": plan, "Photo aérienne": ortho }).addTo(map);
+  // Photo aérienne par défaut (demande du 29/11) ; Plan IGN au choix.
+  map = L.map(el, { center: [46.6, 2.5], zoom: 6, layers: [ortho] });
+  L.control.layers({ "Photo aérienne": ortho, "Plan IGN": plan }).addTo(map);
   // La hauteur de la carte change avec le panneau du périmètre : Leaflet doit le savoir.
   new ResizeObserver(() => map?.invalidateSize()).observe(el);
   return map;

@@ -174,6 +174,36 @@ export function longueurRonde(cible: number): number {
   return p;
 }
 
+/**
+ * Nord solaire et échelle graphique dans le bandeau, à droite de la légende
+ * (demande du 29/11 : la carte reste nette). Positions en mm sur la page :
+ * colonne de largeur `colNE` au bout du bandeau, nord en haut, échelle en bas.
+ */
+export function blocNordEchelle(g: ReturnType<typeof gabarit>, r: Reglages) {
+  const f = Math.max(1, Math.min(g.w, g.h) / 210);
+  const by = g.marge + g.carteH + g.marge / 2;
+  const R = 4.8 * f;
+  const [ga, ha, dr] = encombrement(R);
+  const colNE = Math.max(ga + dr + 6 * f, 32 * f);
+  const xc0 = g.marge + g.carteW - colNE;
+  const mParMm = r.echelle / 1000;
+  const L = longueurRonde((colNE - 8 * f) * mParMm);
+  const lmm = L / mParMm;
+  return {
+    colNE,
+    R,
+    /** Centre du nord solaire. */
+    cx: xc0 + (colNE - (ga + dr)) / 2 + ga,
+    cy: by + 2 * f + ha,
+    lmm,
+    /** Départ et ligne de base de l'échelle. */
+    sx: xc0 + (colNE - lmm) / 2,
+    sy: by + g.bandeau - 5.5 * f,
+    texteL: L >= 1000 ? `${L / 1000} km` : `${L} m`,
+    texteEchelle: `1/${r.echelle.toLocaleString("fr-FR").replace(/[\u202f\u00a0]/g, " ")}`,
+  };
+}
+
 /** Rend la carte à l'emprise demandée, morceau par morceau. `garder` : ne
  * dessine que ces couches (calques séparés de l'export SVG, fond transparent). */
 export async function rendre(
@@ -283,14 +313,10 @@ function habillagePdf(doc: jsPDF, r: Reglages, g: ReturnType<typeof gabarit>, so
     doc.setLineWidth(0.3 * f);
     doc.setDrawColor(40);
   }
-  // Nord solaire (haut droit de la carte), calculé pour la latitude du site.
+  // Nord solaire et échelle graphique : dans le bandeau, à droite de la légende.
+  const ne = blocNordEchelle(g, r);
   if (!cam) {
-    const R = 8 * f;
-    const [ga, ha, dr, ba] = encombrement(R);
-    const cx = x0 + g.carteW - dr - 2.5 * f;
-    const cy = y0 + ha + 2.5 * f;
-    // Sans fond, en mode produit : seul le trait noir est posé sur la carte.
-    void ga; void ba;
+    const { R, cx, cy } = ne;
     doc.setDrawColor(29, 29, 31);
     doc.setFillColor(29, 29, 31);
     doc.setTextColor(29, 29, 31);
@@ -313,12 +339,8 @@ function habillagePdf(doc: jsPDF, r: Reglages, g: ReturnType<typeof gabarit>, so
     doc.setDrawColor(40);
   }
 
-  // Échelle graphique (bas gauche de la carte)
-  const mParMm = r.echelle / 1000;
-  const L = longueurRonde((g.carteW * 0.22) * mParMm);
-  const lmm = L / mParMm;
-  const sx = x0 + 5 * f;
-  const sy = y0 + g.carteH - 7 * f;
+  // Échelle graphique (bandeau, sous le nord)
+  const { lmm, sx, sy } = ne;
   if (!cam) {
   // Sans fond, en mode produit : cases noires pleines, cases claires en simple contour.
   doc.setDrawColor(29, 29, 31);
@@ -328,8 +350,8 @@ function habillagePdf(doc: jsPDF, r: Reglages, g: ReturnType<typeof gabarit>, so
   doc.setFont("helvetica", "normal");
   doc.setFontSize(6.5 * f);
   doc.text("0", sx, sy - 2.2 * f, { align: "center" });
-  doc.text(`${L >= 1000 ? `${L / 1000} km` : `${L} m`}`, sx + lmm, sy - 2.2 * f, { align: "center" });
-  doc.text(`1/${r.echelle.toLocaleString("fr-FR").replace(/ | /g, " ")}`, sx + lmm + 4 * f, sy + 0.4 * f);
+  doc.text(ne.texteL, sx + lmm, sy - 2.2 * f, { align: "center" });
+  doc.text(ne.texteEchelle, sx + lmm / 2, sy + 3.4 * f, { align: "center" });
   }
 
   // Bandeau : cartouche à gauche, légende à droite
@@ -362,7 +384,8 @@ function habillagePdf(doc: jsPDF, r: Reglages, g: ReturnType<typeof gabarit>, so
 
   // Légende en colonnes
   const lx0 = x0 + colCart + 4 * f;
-  const lw = g.carteW - colCart - 4 * f;
+  // Le bout du bandeau est réservé au nord et à l'échelle.
+  const lw = g.carteW - colCart - 4 * f - (cam ? 0 : ne.colNE + 3 * f);
   const nCol = lw > 160 * f ? 3 : 2;
   const cw = lw / nCol;
   let col = 0;
@@ -427,13 +450,12 @@ function habillageCanvas(ctx: CanvasRenderingContext2D, r: Reglages, g: ReturnTy
     ctx.restore();
   }
   // Nord solaire
+  // Nord solaire et échelle graphique : dans le bandeau, à droite de la légende.
+  const ne = blocNordEchelle(g, r);
   if (!cam) {
-    const R = 8 * f;
-    const [ga, ha, dr, ba] = encombrement(R);
-    const cx = x0 + mm(g.carteW - dr - 2.5 * f);
-    const cy = y0 + mm(ha + 2.5 * f);
-    // Sans fond, en mode produit.
-    void ga; void ba;
+    const R = ne.R;
+    const cx = mm(ne.cx);
+    const cy = mm(ne.cy);
     ctx.strokeStyle = ctx.fillStyle = "#1d1d1f";
     ctx.lineCap = ctx.lineJoin = "round";
     for (const p of nordSolaire(lat, R)) {
@@ -462,12 +484,10 @@ function habillageCanvas(ctx: CanvasRenderingContext2D, r: Reglages, g: ReturnTy
     ctx.lineWidth = mm(0.3 * f);
   }
 
-  // Échelle graphique
-  const mParMm = r.echelle / 1000;
-  const L = longueurRonde(g.carteW * 0.22 * mParMm);
-  const lmm = L / mParMm;
-  const sx = x0 + mm(5 * f);
-  const sy = y0 + mm(g.carteH - 7 * f);
+  // Échelle graphique (bandeau, sous le nord)
+  const lmm = ne.lmm;
+  const sx = mm(ne.sx);
+  const sy = mm(ne.sy);
   if (!cam) {
   // Sans fond, en mode produit : cases noires pleines, cases claires en simple contour.
   ctx.strokeStyle = ctx.fillStyle = "#1d1d1f"; ctx.lineWidth = mm(0.2 * f);
@@ -477,9 +497,9 @@ function habillageCanvas(ctx: CanvasRenderingContext2D, r: Reglages, g: ReturnTy
   }
   ctx.fillStyle = "#1d1d1f"; ctx.font = police(6.5);
   ctx.fillText("0", sx, sy - mm(2.2 * f));
-  ctx.fillText(L >= 1000 ? `${L / 1000} km` : `${L} m`, sx + mm(lmm), sy - mm(2.2 * f));
+  ctx.fillText(ne.texteL, sx + mm(lmm), sy - mm(2.2 * f));
+  ctx.fillText(ne.texteEchelle, sx + mm(lmm / 2), sy + mm(3.4 * f));
   ctx.textAlign = "left";
-  ctx.fillText(`1/${r.echelle}`, sx + mm(lmm + 4 * f), sy + mm(0.4 * f));
   }
 
   // Bandeau (cartouche à gauche, légende à droite ; textes coupés à leur colonne).
@@ -524,7 +544,7 @@ function habillageCanvas(ctx: CanvasRenderingContext2D, r: Reglages, g: ReturnTy
     .slice(0, 2)
     .forEach((l, k, t) => ctx.fillText(l, x0, by + mm(g.bandeau - (4 + (t.length - 1 - k) * 2.4) * f)));
 
-  const lw = g.carteW - colCart - 4 * f;
+  const lw = g.carteW - colCart - 4 * f - (cam ? 0 : ne.colNE + 3 * f);
   const nCol = lw > 160 * f ? 3 : 2;
   const colW = mm(lw / nCol);
   const pas = mm(3.6 * f);

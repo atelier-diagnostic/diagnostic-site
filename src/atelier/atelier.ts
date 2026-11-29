@@ -22,7 +22,7 @@ import { DEFAULT_HEIGHT_M, MAX_SHADOW_M, type ShadowBuilding } from "../map3d/sh
 import type { ShadowRequest, ShadowResponse } from "../map3d/shadow-worker";
 import { sunAtLegalTime, formatHour } from "../map3d/sun";
 import {
-  COUCHES, FAMILLES, FONDS, HAUTEURS, INCONNU, USAGES, USAGE_AUTRE, NEUTRE, COSIA, PAS_CARROYAGE, tuilesCosia,
+  COUCHES, FAMILLES, FONDS, HAUTEURS, INCONNU, USAGES, USAGE_AUTRE, NEUTRE, COULEUR_PARCELLES, COSIA, PAS_CARROYAGE, tuilesCosia,
   type CoucheDef, type Fond, type MillesimeCosia,
   CLASSES_SOLEIL, EXAGERATIONS, PAS_COURBES,
 } from "./couches";
@@ -42,6 +42,7 @@ import { ombresArbres } from "./ombres-arbres";
 import { creerCoucheCoupe3D } from "./coupe3d";
 import { creerCoucheCanopee3D } from "./canopee3d";
 import { creerCoucheBati3D, type BilanBati3D } from "./bati3d";
+import { creerCoucheContours3D } from "./contours3d";
 import { grilleSursol } from "../core/sursol-lidar";
 import { analyserCanopee, CLASSES_HAUTEUR, type CanopeeLidar } from "../core/canopee-lidar";
 import { calculerProfil, dessinerProfil, vuAuDela, penteEn, profilCsv, distanceM, COULEURS_ECRAN, COULEURS_EXPORT, EXAGERATIONS_COUPE, type Profil, type ExagCoupe } from "./coupe";
@@ -192,6 +193,8 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   let exag: (typeof EXAGERATIONS)[number] = 1.5;
   let pasCourbes: (typeof PAS_COURBES)[number] = "auto";
   let numerosCadastre = false;
+  /** Aplat sur les parcelles cadastrées (contraste avec le domaine public non cadastré). */
+  let aplatParcelles = false;
   /** Altitudes des courbes et des coupes : LiDAR HD (complété par le RGE ALTI) ou RGE ALTI seul. */
   let sourceAlt: SourceAlt = "lidar";
   /** Dernier texte d'état de la couche Relief (source réellement lue). */
@@ -249,6 +252,10 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           ? `<div class="segmented seg-sm" role="group" aria-label="Numéros de parcelle">
               <button type="button" data-numeros="non" aria-pressed="true">Traits seuls</button>
               <button type="button" data-numeros="oui" aria-pressed="false">Avec numéros</button>
+            </div>
+            <div class="segmented seg-sm" role="group" aria-label="Parcelles" title="Aplat sur les parcelles cadastrées : le domaine public non cadastré (voirie, places, quais) reste en blanc">
+              <button type="button" data-parcelles="sans" aria-pressed="true">Sans aplat</button>
+              <button type="button" data-parcelles="aplat" aria-pressed="false">Parcelles colorées</button>
             </div>`
         : c.id === "cosia"
           ? `<div class="segmented seg-sm" role="group" aria-label="Millésime CoSIA">
@@ -563,6 +570,17 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         { id: "ombres", type: "fill", source: "ombres", layout: { visibility: "none" }, paint: { "fill-color": "#1f2a44", "fill-opacity": 0.4 } },
         { id: "ombres-arbres", type: "fill", source: "ombres-arbres", layout: { visibility: "none" }, paint: { "fill-color": "#1f2a44", "fill-opacity": 0.32 } },
         // Heures de soleil au sol : image calculée, ajoutée au premier calcul (voir afficherEnsoleillement).
+        // Aplat des parcelles (option) : ce qui reste blanc est le domaine
+        // public non cadastré (voirie, places, quais, cours d'eau).
+        {
+          id: "cadastre-aplat",
+          type: "fill",
+          source: "pci",
+          "source-layer": "parcelle",
+          minzoom: 14,
+          layout: { visibility: "none" },
+          paint: { "fill-color": COULEUR_PARCELLES, "fill-opacity": 0.55 },
+        },
         {
           id: "cadastre",
           type: "line",
@@ -713,6 +731,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   const coucheArbres = creerCoucheArbres3D("arbres-3d");
   const coucheCanopee3D = creerCoucheCanopee3D("canopee-3d");
   const coucheBati3D = creerCoucheBati3D("bati-lidar-3d");
+  const coucheContours3D = creerCoucheContours3D("bati-contours-3d");
   const coucheCourse = creerCoucheCourseSoleil("course-3d");
   coucheCourse.setPlan(true); // l'atelier s'ouvre en 2D
   const coucheCoupe3D = creerCoucheCoupe3D("coupe-3d");
@@ -726,6 +745,9 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       // profondeur ; dessinés avant eux, les bâtiments masquaient les arbres situés devant.
       map.addLayer(coucheBati3D, "arbres-3d");
       map.setLayoutProperty("bati-lidar-3d", "visibility", "none");
+      // Arêtes gris clair des extrusions (3D), dessinées juste après elles.
+      map.addLayer(coucheContours3D, "arbres-3d");
+      map.setLayoutProperty("bati-contours-3d", "visibility", "none");
       map.addLayer(coucheCourse, "carroyage");
       map.setLayoutProperty("course-3d", "visibility", "none");
       map.addLayer(coucheCoupe3D, "carroyage");
@@ -765,8 +787,8 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   const PROP: Record<string, string> = { hillshade: "hillshade-exaggeration", raster: "raster-opacity", fill: "fill-opacity", circle: "circle-opacity", line: "line-opacity", "fill-extrusion": "fill-extrusion-opacity" };
   function couchesMap(id: string): string[] {
     if (id === "fond") return [];
-    if (id === "cadastre") return ["cadastre", "cadastre-numeros"];
-    if (id === "bati") return ["bati-2d", "bati-3d", "bati-lidar-3d"];
+    if (id === "cadastre") return ["cadastre-aplat", "cadastre", "cadastre-numeros"];
+    if (id === "bati") return ["bati-2d", "bati-3d", "bati-contours-3d", "bati-lidar-3d"];
     if (id === "arbres") return ["arbres", "arbres-3d", "canopee-3d"];
     if (id === "repere") return [];
     if (id === "course") return ["course-3d"];
@@ -809,22 +831,25 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       let visible = e.actif;
       if (lid === "bati-2d") visible = e.actif && !mode3d;
       if (lid === "bati-3d") visible = e.actif && mode3d && batiRendu === "extrude";
+      if (lid === "bati-contours-3d") visible = e.actif && mode3d && batiRendu === "extrude";
       if (lid === "bati-lidar-3d") visible = e.actif && mode3d && batiRendu !== "extrude";
       // Arbres en volume dans les deux vues (vus en plan en 2D), ou en points.
       if (lid === "arbres") visible = e.actif && rendu === "point";
       if (lid === "arbres-3d") visible = e.actif && rendu === "volume";
       if (lid === "canopee-3d") visible = e.actif && rendu === "canopee";
       if (lid === "cadastre-numeros") visible = e.actif && numerosCadastre;
+      if (lid === "cadastre-aplat") visible = e.actif && aplatParcelles;
       map.setLayoutProperty(lid, "visibility", visible ? "visible" : "none");
       const prop = PROP[layer.type];
       // Isochrones : la réglette règle le remplissage ; les contours restent nets.
       // Patrimoine : aplats légers pour les sites et SPR, contours et noms toujours nets.
       const aplatLeger = lid === "patrimoine-sites" || lid === "patrimoine-spr";
       const net = lid === "isochrones-ligne" || lid === "patrimoine-abords" || lid.endsWith("-ligne") || lid === "patrimoine-noms";
-      if (prop && !net) map.setPaintProperty(lid, prop, aplatLeger ? e.opacite * 0.3 : e.opacite);
+      if (prop && !net) map.setPaintProperty(lid, prop, aplatLeger ? e.opacite * 0.3 : lid === "cadastre-aplat" ? e.opacite * 0.7 : e.opacite);
       if (lid === "arbres-3d") coucheArbres.setOpacite(e.opacite);
       if (lid === "canopee-3d") coucheCanopee3D.setOpacite(e.opacite);
       if (lid === "bati-lidar-3d") coucheBati3D.setOpacite(e.opacite);
+      if (lid === "bati-contours-3d") coucheContours3D.setOpacite(e.opacite);
       if (lid === "course-3d") coucheCourse.setOpacite(e.opacite);
       if (lid === "arbres") map.setPaintProperty(lid, "circle-stroke-opacity", e.opacite);
       if (lid === "courbes-cotes") map.setPaintProperty(lid, "text-opacity", e.opacite);
@@ -1110,6 +1135,14 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       appliquer("fond");
     }),
   );
+  root.querySelectorAll<HTMLButtonElement>("[data-parcelles]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      aplatParcelles = b.dataset.parcelles === "aplat";
+      root.querySelectorAll("[data-parcelles]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      await pret;
+      appliquer("cadastre");
+    }),
+  );
   root.querySelectorAll<HTMLButtonElement>("[data-numeros]").forEach((b) =>
     b.addEventListener("click", async () => {
       numerosCadastre = b.dataset.numeros === "oui";
@@ -1175,7 +1208,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   // --- Vues enregistrées ---------------------------------------------------------------
   // L'état est lu sur les commandes du panneau et rejoué en les actionnant : une vue
   // passe par les mêmes chemins qu'un clic, sans logique en double.
-  const GROUPES = ["fond", "colo", "exag", "courbes", "alt", "arbres-src", "pas", "cosia", "rendu", "numeros", "mode"] as const;
+  const GROUPES = ["fond", "colo", "exag", "courbes", "alt", "arbres-src", "pas", "cosia", "rendu", "numeros", "parcelles", "mode"] as const;
   const vuesEl = q<HTMLElement>(".at-vues");
   const listeVues = q<HTMLElement>(".at-vues-liste");
   const formVue = q<HTMLFormElement>(".at-vues-form");
@@ -1462,6 +1495,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       coucheArbres.setSol(null);
       coucheCanopee3D.setSol(null);
       coucheBati3D.setSol(null);
+      coucheContours3D.setSol(null);
       coucheCourse.setAltitude(0);
       return;
     }
@@ -1476,6 +1510,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       coucheArbres.setSol(alt);
       coucheCanopee3D.setSol(alt);
       coucheBati3D.setSol(alt);
+      coucheContours3D.setSol(alt);
       coucheCourse.setAltitude(alt(site.lon, site.lat) ?? 0);
     }, 300);
   }
@@ -2218,6 +2253,11 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         dernierBatiData = data;
         if (etat.get("bati")!.actif && mode3d && batiRendu !== "extrude") void chargerBatiLidar();
         (map.getSource("bati") as maplibregl.GeoJSONSource).setData(dernierBati);
+        coucheContours3D.setBatiments(
+          data.buildings.map((b) => ({ ring: b.polygon.map((p) => [p.lon, p.lat] as [number, number]), h: b.heightM ?? DEFAULT_HEIGHT_M })),
+          ctx.lat,
+          ctx.lon,
+        );
         if (profil) void tracerCoupe();
         const connues = data.buildings.filter((b) => b.heightM !== null).length;
         q<HTMLElement>("[data-bati-source]").textContent =
@@ -2516,6 +2556,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       if (!c) return null;
       if (c.id === "bati") return { cle: "bati", titre: coloration === "hauteur" ? "Bâtiments par hauteur" : coloration === "usage" ? "Bâtiments par usage" : "Bâtiments" };
       if (c.id === "cadastre" && lid === "cadastre-numeros") return { cle: "cadastre-numeros", titre: "Cadastre — numéros" };
+      if (c.id === "cadastre" && lid === "cadastre-aplat") return { cle: "cadastre-aplat", titre: "Cadastre — aplat des parcelles" };
       return { cle: c.id, titre: c.id === "cosia" ? `CoSIA ${millesime}` : c.titre };
     },
     legende: () => {
@@ -2540,6 +2581,11 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         }
         if (c.id === "arbres") it.pastilles = [{ couleur: rendu === "volume" ? "#3a7a30" : "#3f8f3a", libelle: sourceArbres === "lidar" ? "arbre détecté (LiDAR HD)" : "arbre recensé (OSM)" }];
         if (c.id === "vegetation") it.pastilles = [{ couleur: "#5f9e4b", libelle: "zone de végétation" }];
+        if (c.id === "cadastre" && aplatParcelles)
+          it.pastilles = [
+            { couleur: COULEUR_PARCELLES, libelle: "parcelles cadastrées" },
+            { couleur: "#ffffff", libelle: "domaine public non cadastré" },
+          ];
         if (c.id === "canopee") it.pastilles = CLASSES_HAUTEUR.map((h) => ({ couleur: h.couleur, libelle: `végétation ${h.titre}` }));
         if (c.id === "ombres") it.pastilles = [{ couleur: "#1f2a44", libelle: `ombres, ${dateInput.value} ${hourInput.value.replace(".25", "h15").replace(".5", "h30").replace(".75", "h45")} h` }];
         if (c.id === "perimetre") it.pastilles = [{ couleur: "#3a3a3c", libelle: `rayon d'analyse${site?.radiusM ? ` (${site.radiusM} m)` : ""}` }];

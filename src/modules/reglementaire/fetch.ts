@@ -15,6 +15,7 @@ import {
 import { fetchPatrimoine, corrigerTexte, type Patrimoine } from "../../core/patrimoine";
 import type { SiteContext } from "../../core/types";
 import { pointInPolygon } from "../../core/geo";
+import { georisquesPprnCommune, georisquesPprnDetail, georisquesTriZonage, gpuFichier } from "../../api/endpoints";
 import { geometrieApi, intersectionGeoJsonM2, centreDeGravite } from "../../core/perimetre";
 
 function sitePoint(ctx: SiteContext) {
@@ -131,6 +132,8 @@ export interface SupItem {
   typeAssiette: string | null;
   /** Identifiant d'assiette, pour dédoublonner. */
   id: string | null;
+  /** Acte de la servitude (PDF sur le Géoportail de l'Urbanisme), si publié. */
+  docUrl: string | null;
 }
 
 interface GpuSupProps {
@@ -142,6 +145,8 @@ interface GpuSupProps {
   nomass?: string;
   typeass?: string;
   idass?: string;
+  gpu_doc_id?: string;
+  fichier?: string;
 }
 
 async function fetchSupLayer(
@@ -173,6 +178,7 @@ function toSupItem(p: GpuSupProps): SupItem {
     libelle: libelle !== null ? fixMojibake(libelle) : null,
     typeAssiette: p.typeass ? fixMojibake(p.typeass) : null,
     id: p.idass ?? null,
+    docUrl: p.gpu_doc_id && p.fichier ? gpuFichier(p.gpu_doc_id, p.fichier) : null,
   };
 }
 
@@ -269,6 +275,133 @@ async function fetchCatnat(ctx: SiteContext): Promise<CatnatRaw | null> {
   }
 }
 
+// --- Inondation : PPRI, TRI ------------------------------------------------------
+// Trois lectures croisées, aucune ne suffit seule :
+//  - les PPR de la commune (Géorisques, GASPAR) : ceux qui traitent l'inondation,
+//    leur état, leurs dates, la page de la préfecture ;
+//  - la servitude PM1 du PPR au Géoportail de l'Urbanisme (enveloppe des zones
+//    réglementées) touchant le site ou le périmètre : le site est en zone
+//    réglementée ; la zone exacte (rouge, bleue…) se lit sur le plan de zonage ;
+//  - la cartographie des surfaces inondables des TRI au point (information,
+//    pas réglementation).
+
+export interface PprInondation {
+  id: string;
+  libelle: string;
+  modele: string;
+  /** « approuvé le … », « prescrit le … », « appliqué par anticipation » ; null si inconnu. */
+  etat: string | null;
+  approuve: boolean;
+  /** Zones réglementaires annoncées (ex. « ROUGE — Interdiction »). */
+  zones: string[];
+  /** La servitude PM1 est publiée au Géoportail de l'Urbanisme. */
+  supPubliee: boolean;
+  /** Page de la préfecture (dossier : plan de zonage, règlement). */
+  lien: string | null;
+}
+
+export interface TriAuPoint {
+  tri: string;
+  coursDeau: string | null;
+  type: string | null;
+  scenario: string;
+}
+
+export interface InondationRaw {
+  /** null : Géorisques muet (≠ aucun PPR). */
+  pprs: PprInondation[] | null;
+  /** Servitudes PM1 « inondation » touchant le site (ou le périmètre). */
+  pm1: SupItem[];
+  /** null : service muet. */
+  tri: TriAuPoint[] | null;
+  inseeCommune: string | null;
+}
+
+/** Code INSEE de la commune (Paris, Lyon et Marseille : arrondissements → commune). */
+export function inseeCommune(insee: string | undefined): string | null {
+  if (!insee) return null;
+  if (/^132(0[1-9]|1[0-6])$/.test(insee)) return "13055";
+  if (/^6938[1-9]$/.test(insee)) return "69123";
+  if (/^751(0[1-9]|1\d|20)$/.test(insee)) return "75056";
+  return insee;
+}
+
+const RE_INOND = /inond|submersion|crue|ruissel|d[ée]bordement/i;
+
+interface PprnListe {
+  content?: { idGaspar: string; libPpr: string; modeleProcedure: string; supExists?: boolean; zonageReglementaire?: { listTypeReg?: { libelle?: string; nom?: string }[] } }[];
+}
+interface PprnDetail {
+  communes?: { codeInsee?: string; lienPpr?: string | null; aleas?: { libelle?: string; datePrescription?: string | null; dateApprobation?: string | null; dateAppliAnt?: string | null; dateAbrog?: string | null; dateAnnulation?: string | null; sousAlea?: { libelle?: string }[] | null }[] }[];
+}
+
+async function fetchPprInondation(insee: string): Promise<PprInondation[] | null> {
+  try {
+    const liste = await fetchJson<PprnListe>(georisquesPprnCommune(insee), { cacheKey: "georisques:pprn-commune", ttlMs: 30 * 24 * 60 * 60 * 1000, timeoutMs: 15_000, retries: 1 });
+    const candidats = (liste.content ?? []).slice(0, 12);
+    const details = await Promise.all(
+      candidats.map((c) =>
+        fetchJson<PprnDetail>(georisquesPprnDetail(c.idGaspar), { cacheKey: "georisques:pprn-detail", ttlMs: 30 * 24 * 60 * 60 * 1000, timeoutMs: 15_000, retries: 1 }).catch(() => null),
+      ),
+    );
+    const res: PprInondation[] = [];
+    candidats.forEach((c, k) => {
+      const d = details[k];
+      const commune = d?.communes?.find((x) => x.codeInsee === insee) ?? d?.communes?.[0];
+      const aleas = commune?.aleas ?? [];
+      const libelles = aleas.flatMap((a) => [a.libelle ?? "", ...(a.sousAlea ?? []).map((x) => x.libelle ?? "")]);
+      // Détail absent : on se rabat sur le modèle de procédure (PPRN-I, PPRN-SubM… ; pas PPRN-IF, incendie).
+      const inondation = d ? libelles.some((l) => RE_INOND.test(l)) : /^PPRN-(I|SubM|Inond)/i.test(c.modeleProcedure) && !/^PPRN-IF/i.test(c.modeleProcedure);
+      if (!inondation) return;
+      const a = aleas.find((x) => RE_INOND.test(x.libelle ?? "")) ?? aleas[0];
+      const abroge = !!(a?.dateAbrog || a?.dateAnnulation);
+      const etat = abroge
+        ? "abrogé ou annulé"
+        : a?.dateApprobation
+          ? `approuvé le ${a.dateApprobation}`
+          : a?.dateAppliAnt
+            ? `appliqué par anticipation le ${a.dateAppliAnt}`
+            : a?.datePrescription
+              ? `prescrit le ${a.datePrescription} (en élaboration)`
+              : null;
+      if (abroge) return;
+      res.push({
+        id: c.idGaspar,
+        libelle: c.libPpr,
+        modele: c.modeleProcedure,
+        etat,
+        approuve: !!a?.dateApprobation,
+        zones: (c.zonageReglementaire?.listTypeReg ?? []).map((z) => [z.nom, z.libelle].filter(Boolean).join(" — ")),
+        supPubliee: !!c.supExists,
+        lien: commune?.lienPpr && /^https?:\/\//.test(commune.lienPpr) ? commune.lienPpr : null,
+      });
+    });
+    return res;
+  } catch {
+    return null;
+  }
+}
+
+interface TriReponse {
+  data?: { libelle_tri?: string; cours_deau?: string | null; typeInondation?: { libelle?: string }; scenario?: { libelle?: string } }[];
+}
+
+async function fetchTri(lat: number, lon: number): Promise<TriAuPoint[] | null> {
+  try {
+    const r = await fetchJson<TriReponse>(georisquesTriZonage(lat, lon), { cacheKey: "georisques:tri-zonage", ttlMs: 90 * 24 * 60 * 60 * 1000, timeoutMs: 15_000, retries: 1 });
+    return (r.data ?? []).map((t) => ({ tri: t.libelle_tri ?? "TRI", coursDeau: t.cours_deau ?? null, type: t.typeInondation?.libelle ?? null, scenario: t.scenario?.libelle ?? "scénario non précisé" }));
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchInondation(ctx: SiteContext, sup: SupItem[] | null): Promise<InondationRaw> {
+  const insee = inseeCommune(ctx.insee);
+  const [pprs, tri] = await Promise.all([insee ? fetchPprInondation(insee) : Promise.resolve(null), fetchTri(ctx.lat, ctx.lon)]);
+  const pm1 = (sup ?? []).filter((x) => x.categorie === "PM1" && RE_INOND.test(`${x.libelle ?? ""} ${x.typeAssiette ?? ""}`));
+  return { pprs, pm1, tri, inseeCommune: insee };
+}
+
 // --- Périmètre de projet ---------------------------------------------------------
 export interface ZonePerimetre {
   libelle: string;
@@ -349,6 +482,7 @@ export interface ReglementaireRaw {
   rgaParcelles: { court: string; exposition: string | null }[];
   /** Servitudes lues sur le périmètre de projet (et non au point). */
   surPerimetre: boolean;
+  inondation: InondationRaw;
 }
 
 export async function fetchReglementaire(ctx: SiteContext): Promise<ReglementaireRaw> {
@@ -371,8 +505,9 @@ export async function fetchReglementaire(ctx: SiteContext): Promise<Reglementair
   const partialFailure =
     zonageFailed || rga === null || risquesSynthese === null || catnat === null || sup === null;
 
+  const inondation = await fetchInondation(ctx, sup);
   return {
     zonage, zonageFailed, isRnu, documentUrl, sup, rga, risquesSynthese, catnat, patrimoine, partialFailure,
-    zonagesPerimetre, rgaParcelles, surPerimetre: !!ctx.perimetre,
+    zonagesPerimetre, rgaParcelles, surPerimetre: !!ctx.perimetre, inondation,
   };
 }

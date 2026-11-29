@@ -56,6 +56,20 @@ export const reglementaireModule: DiagnosticModule<ReglementaireRaw, Reglementai
             ]
           : []),
         { label: result.surPerimetre ? "Zonage au centre du périmètre" : "Zonage", value: result.isRnu ? "RNU" : result.zonageLibelle ?? "n.d." },
+        {
+          label: "Inondation — PPRI",
+          value: {
+            "en-zone": `en zone réglementée : ${result.inondation.pm1.map((x) => x.libelle ?? "PPRI").join(" ; ")} (zone exacte au plan de zonage)`,
+            "hors-enveloppe": "PPRI sur la commune, site hors de l'enveloppe des zones réglementées (GPU)",
+            "a-verifier": "PPRI sur la commune, position du site à vérifier sur le plan de zonage",
+            "aucun-ppri": "aucun PPR inondation recensé sur la commune",
+            inconnu: "n.d. (Géorisques indisponible)",
+          }[result.inondation.statut],
+        },
+        ...(result.inondation.pprs ?? []).map((p) => ({ label: `PPR inondation — ${p.libelle}`, value: `${p.etat ?? "état n.d."}${p.lien ? ` — ${p.lien}` : ""}` })),
+        ...(result.inondation.tri?.length
+          ? [{ label: "Surfaces inondables TRI (information)", value: result.inondation.tri.map((t) => `${t.tri} : ${t.scenario}`).join(" ; ") }]
+          : []),
         { label: result.surPerimetre ? "Servitudes (SUP) touchant le périmètre" : "Servitudes (SUP)", value: `${result.supCount ?? "n.d."}` },
         {
           label: result.surPerimetre ? "Patrimoine protégé sur le périmètre" : "Patrimoine protégé au point",

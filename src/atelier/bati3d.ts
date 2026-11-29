@@ -22,6 +22,7 @@
 import * as THREE from "three";
 import maplibregl from "maplibre-gl";
 import type { GrilleSursol } from "../core/sursol-lidar";
+import { COULEUR_CONTOUR_3D } from "./contours3d";
 
 const C = 20037508.342789244;
 /** Pixels de bâti au plus : au-delà, la grille est agrégée (2 × 2, 3 × 3…). */
@@ -349,6 +350,9 @@ export function creerCoucheBati3D(id: string): CoucheBati3D {
   scene.add(ciel, soleil);
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true, side: THREE.DoubleSide });
   let mesh: THREE.Mesh | null = null;
+  let aretes: THREE.LineSegments | null = null;
+  const matAretes = new THREE.LineBasicMaterial({ color: COULEUR_CONTOUR_3D, transparent: true, opacity: 0.9 });
+  matAretes.depthFunc = THREE.LessEqualDepth;
   let donnees: { g: GrilleSursol; bats: BatimentPourVolume[]; lat0: number; lon0: number } | null = null;
   let sol: ((lon: number, lat: number) => number | null) | null = null;
   let origine = maplibregl.MercatorCoordinate.fromLngLat([0, 0], 0);
@@ -361,6 +365,11 @@ export function creerCoucheBati3D(id: string): CoucheBati3D {
       scene.remove(mesh);
       mesh.geometry.dispose();
       mesh = null;
+    }
+    if (aretes) {
+      scene.remove(aretes);
+      aretes.geometry.dispose();
+      aretes = null;
     }
     if (!donnees) return;
     const { g, bats, lat0, lon0 } = donnees;
@@ -644,6 +653,11 @@ export function creerCoucheBati3D(id: string): CoucheBati3D {
     mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     scene.add(mesh);
+    // Arêtes gris clair (angle ≥ 50°) : angles des murs, rives des toits,
+    // décrochés ; les faibles pentes du toit ne sont pas soulignées.
+    aretes = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 50), matAretes);
+    aretes.frustumCulled = false;
+    scene.add(aretes);
   }
 
   const couche: CoucheBati3D = {
@@ -706,6 +720,7 @@ export function creerCoucheBati3D(id: string): CoucheBati3D {
       mat.transparent = o < 0.99;
       mat.depthWrite = o >= 0.99;
       mat.needsUpdate = true;
+      matAretes.opacity = 0.9 * o;
       map?.triggerRepaint();
     },
     setSoleil(s) {

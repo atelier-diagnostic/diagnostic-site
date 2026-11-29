@@ -1033,3 +1033,6 @@ body[data-vue="atelier"] { overflow: hidden; }
 .at-lidar-dispo[data-etat="partiel"] { background: #fdf1d8; color: #7a5500; }
 .at-lidar-dispo[data-etat="absent"] { background: #f9e1df; color: #8e2a22; }
 [data-at-perimetre] { margin: 2px 0 10px; }
+
+/* Réglementaire : verdict inondation en zone réglementée */
+.reg-alerte { padding: 8px 10px; border-radius: 8px; background: #f9e1df; color: #5f1d17; }

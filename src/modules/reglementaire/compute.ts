@@ -2,7 +2,7 @@
 // Peu de "calcul" à proprement parler : ce module présente des faits
 // administratifs plutôt qu'il ne les dérive — la transparence porte donc
 // surtout sur "quelle source a répondu", pas sur des seuils numériques.
-import type { ReglementaireRaw, RisqueSyntheseRaw, CatnatItem, SupItem, ZonePerimetre } from "./fetch";
+import type { ReglementaireRaw, RisqueSyntheseRaw, CatnatItem, SupItem, ZonePerimetre, InondationRaw } from "./fetch";
 import { genreDe, type GenrePatrimoine } from "../../core/patrimoine";
 
 export interface RisqueFlag {
@@ -43,6 +43,14 @@ export interface ReglementaireResult {
   partialFailure: boolean;
   /** Périmètre de projet : zones du PLU (part de surface), null = service en échec ; [] sans périmètre. */
   zonagesPerimetre: ZonePerimetre[] | null;
+  inondation: InondationRaw & {
+    /**
+     * en-zone : servitude PM1 inondation sur le site ; hors-enveloppe : PPRI publié au GPU
+     * mais aucune assiette sur le site ; a-verifier : PPRI sans servitude publiée ;
+     * aucun-ppri : aucun PPR inondation sur la commune ; inconnu : Géorisques muet.
+     */
+    statut: "en-zone" | "hors-enveloppe" | "a-verifier" | "aucun-ppri" | "inconnu";
+  };
   rgaParcelles: ReglementaireRaw["rgaParcelles"];
   surPerimetre: boolean;
 }
@@ -115,7 +123,18 @@ export function computeReglementaire(raw: ReglementaireRaw): ReglementaireResult
     georisquesUrl: raw.risquesSynthese?.url ?? null,
     partialFailure: raw.partialFailure,
     zonagesPerimetre: raw.zonagesPerimetre ?? null,
+    inondation: { ...raw.inondation, statut: statutInondation(raw) },
     rgaParcelles: raw.rgaParcelles,
     surPerimetre: raw.surPerimetre,
   };
+}
+
+function statutInondation(raw: ReglementaireRaw): ReglementaireResult["inondation"]["statut"] {
+  const i = raw.inondation;
+  if (i.pm1.length) return "en-zone";
+  if (i.pprs === null) return "inconnu";
+  if (i.pprs.length === 0) return "aucun-ppri";
+  // Servitude non lue (GPU muet) ou non publiée : on ne peut pas situer le site.
+  if (raw.sup === null || i.pprs.some((p) => !p.supPubliee)) return "a-verifier";
+  return "hors-enveloppe";
 }

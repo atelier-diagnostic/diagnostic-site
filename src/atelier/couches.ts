@@ -173,7 +173,7 @@ export const COUCHES: CoucheDef[] = [
     source: "IGN Parcellaire Express (vecteur)",
     active: true,
     opacite: 0.8,
-    note: "Limites de parcelles en trait fin, visibles à partir du zoom 15 ; numéros à partir du zoom 17.",
+    note: "Limites de parcelles en trait fin, visibles à partir du zoom 15 ; numéros à partir du zoom 17. « Parcelles colorées » : aplat sur le parcellaire, le domaine public non cadastré (voirie, places, quais) reste en blanc.",
   },
   { id: "bati", famille: "Bâti", titre: "Bâtiments", source: "IGN BD TOPO® (repli OpenStreetMap)", active: true, opacite: 1 },
   {
@@ -363,6 +363,9 @@ export const USAGES: { valeur: string; color: string }[] = [
   { valeur: "Sportif", color: "#008300" },
 ];
 export const USAGE_AUTRE = "#b8b8bd";
+/** Aplat des parcelles cadastrées (option du cadastre) : ocre très pâle. */
+export const COULEUR_PARCELLES = "#e6d3ab";
+
 /** Bâti en coloration « Neutre » : blanc très légèrement grège (contour gris en 2D, faces ombrées en 3D). */
 export const NEUTRE = "#f3f0ea";
 

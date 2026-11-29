@@ -210,6 +210,23 @@ export function gpuSup(layer: "assiette-sup-s" | "assiette-sup-l" | "assiette-su
  */
 export const GEORISQUES_BASE = "https://georisques.gouv.fr/api/v1";
 
+/** PPR naturels d'une commune (GASPAR). Paramètre en camelCase : `code_insee` y est ignoré (vérifié le 29/11/2026). */
+export function georisquesPprnCommune(inseeCommune: string): string {
+  return `${GEORISQUES_BASE}/gaspar/pprn?codeInsee=${encodeURIComponent(inseeCommune)}&pageSize=50`;
+}
+/** Détail d'un PPR : aléas, dates de prescription et d'approbation, lien vers la page de la préfecture. */
+export function georisquesPprnDetail(idGaspar: string): string {
+  return `${GEORISQUES_BASE}/gaspar/pprn/${encodeURIComponent(idGaspar)}`;
+}
+/** Cartographie des surfaces inondables des TRI au point (scénarios fréquent, moyen, rare). */
+export function georisquesTriZonage(lat: number, lon: number): string {
+  return `${GEORISQUES_BASE}/tri_zonage?latlon=${lon},${lat}`;
+}
+/** Pièce d'un document du Géoportail de l'Urbanisme (acte d'une servitude, règlement…). */
+export function gpuFichier(gpuDocId: string, fichier: string): string {
+  return `https://www.geoportail-urbanisme.gouv.fr/api/document/${encodeURIComponent(gpuDocId)}/files/${encodeURIComponent(fichier)}`;
+}
+
 export function georisquesRga(lat: number, lon: number): string {
   return `${GEORISQUES_BASE}/rga?latlon=${lon},${lat}`;
 }

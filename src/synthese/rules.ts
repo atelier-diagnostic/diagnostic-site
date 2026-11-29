@@ -231,6 +231,13 @@ function regleEauPluviale(i: SyntheseInput): Enjeu {
       else if (inond)
         s(d, "reglementaire", 1, "Risque inondation sur la commune (non qualifié à l'adresse)", `adresse : ${inond.statutAdresse ?? "n.d."}`);
     } else d.nonEvalues.push("Synthèse risques Géorisques indisponible");
+    const ppri = i.reglementaire.inondation;
+    if (ppri?.statut === "en-zone")
+      s(d, "reglementaire", 2, "Site en zone réglementée d'un PPR inondation (zone exacte au plan de zonage)", ppri.pm1.map((x) => x.libelle ?? "PPRI").join(" ; "));
+    else if (ppri?.statut === "a-verifier")
+      s(d, "reglementaire", 1, "PPR inondation sur la commune : position du site à vérifier sur le plan de zonage", (ppri.pprs ?? []).map((p) => p.libelle).join(" ; "));
+    if (ppri?.tri?.length)
+      s(d, "reglementaire", 1, "Dans les surfaces inondables cartographiées d'un TRI", ppri.tri.map((t) => `${t.tri} : ${t.scenario}`).join(" ; "));
     const catnat = i.reglementaire.catnatCount;
     if (catnat === null) d.nonEvalues.push("Arrêtés CatNat indisponibles");
     else if (catnat >= CATNAT_RECURRENT)

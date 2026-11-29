@@ -41,6 +41,51 @@ function patrimoineBlock(r: ReglementaireResult): string {
   return `<ul class="reg-list">${lignes}</ul>${abf}<p class="module-note">${proche.trim()} Carte dans l'atelier, thème Patrimoine.</p>`;
 }
 
+/** Inondation : PPRI de la commune, position du site, cartographie des TRI, documents. */
+function inondationBlock(r: ReglementaireResult): string {
+  const i = r.inondation;
+  const ou = r.surPerimetre ? "le périmètre de projet" : "le site";
+  const verdicts: Record<typeof i.statut, string> = {
+    "en-zone": `<p class="reg-alerte"><strong>${r.surPerimetre ? "Le périmètre de projet est (au moins en partie)" : "Le site est"} dans les zones réglementées d'un plan de prévention du risque inondation</strong>
+      (${i.pm1.map((x) => esc(x.libelle ?? "PPRI")).join(" ; ")}). La zone exacte (rouge, bleue, violette…) et ses règles se lisent sur le plan de zonage et le règlement du PPR :
+      constructibilité, cote de plancher, transparence hydraulique, emprise au sol.</p>`,
+    "hors-enveloppe": `<p><strong>Commune couverte par un PPR inondation ; ${ou} est hors de l'enveloppe des zones réglementées</strong> publiée au Géoportail de l'Urbanisme.
+      À confirmer sur le plan de zonage en limite de zone ; le risque n'est pas nul pour autant (ruissellement, remontée de nappe).</p>`,
+    "a-verifier": `<p><strong>Commune couverte par un PPR inondation, mais sa servitude n'est pas lisible au Géoportail de l'Urbanisme</strong> :
+      la position de ${ou} par rapport aux zones réglementées est <strong>à vérifier sur le plan de zonage</strong>. Ce n'est pas une absence de contrainte.</p>`,
+    "aucun-ppri": `<p class="module-note">Aucun plan de prévention du risque inondation recensé sur la commune (GASPAR, Géorisques).
+      Ce n'est pas une absence de risque : voir la cartographie des TRI ci-dessous, l'atlas des zones inondables et le PLU (zones d'aléa reportées, R111-2).</p>`,
+    inconnu: `<p class="error">PPR de la commune non vérifiés (Géorisques n'a pas répondu). Ce n'est pas une absence de PPRI.</p>`,
+  };
+  const pprs = (i.pprs ?? [])
+    .map(
+      (p) => `<li><strong>${esc(p.libelle)}</strong>${p.etat ? ` — ${esc(p.etat)}` : ""}${
+        p.zones.length ? `<br><span class="module-note">Zones : ${p.zones.map(esc).join(" ; ")}</span>` : ""
+      }${p.lien ? `<br><a href="${esc(p.lien)}" target="_blank" rel="noopener">Dossier du PPR (préfecture) ↗</a>` : ""}</li>`,
+    )
+    .join("");
+  const actes = i.pm1
+    .filter((x) => x.docUrl)
+    .map((x) => `<a href="${esc(x.docUrl!)}" target="_blank" rel="noopener">Acte du PPR (Géoportail de l'Urbanisme) ↗</a>`)
+    .join(" · ");
+  const tri =
+    i.tri === null
+      ? `<p class="module-note">Cartographie des TRI non vérifiée (Géorisques muet).</p>`
+      : i.tri.length
+        ? `<p>Surfaces inondables cartographiées (TRI, information, non réglementaire) au centre ${r.surPerimetre ? "du périmètre" : "du site"} :
+            ${i.tri.map((t) => `<strong>${esc(t.tri)}</strong>${t.coursDeau ? ` (${esc(t.coursDeau)})` : ""} — ${esc(t.scenario)}${t.type ? `, ${esc(t.type)}` : ""}`).join(" ; ")}.</p>`
+        : `<p class="module-note">Hors des surfaces inondables cartographiées des territoires à risque important d'inondation (TRI), là où elles existent.</p>`;
+  return `
+    <h3 class="module-subtitle">Inondation — PPRI</h3>
+    ${verdicts[i.statut]}
+    ${pprs ? `<ul class="reg-list">${pprs}</ul>` : ""}
+    ${actes ? `<p>${actes}</p>` : ""}
+    ${tri}
+    <p class="module-note">Sources : Géorisques (GASPAR, cartographie des TRI), Géoportail de l'Urbanisme (servitude PM1, enveloppe des zones réglementées).
+    Le zonage réglementaire détaillé du PPR n'est pas diffusé en données ouvertes nationales : il se lit dans le dossier du PPR.
+    <a href="https://www.georisques.gouv.fr/mes-risques/connaitre-les-risques-pres-de-chez-moi" target="_blank" rel="noopener">Géorisques à l'adresse ↗</a></p>`;
+}
+
 /** Zones du PLU et argiles sur le périmètre de projet. */
 function perimetreBlock(r: ReglementaireResult): string {
   if (!r.surPerimetre) return "";
@@ -101,7 +146,8 @@ export function renderReglementaire(el: HTMLElement, r: ReglementaireResult): vo
             .map(
               (s) =>
                 `<li>${esc(s.libelle ?? "Servitude")}${s.categorie ? ` (${esc(s.categorie)})` : ""}` +
-                `${s.typeAssiette ? ` — <span class="module-note">${esc(s.typeAssiette)}</span>` : ""}</li>`,
+                `${s.typeAssiette ? ` — <span class="module-note">${esc(s.typeAssiette)}</span>` : ""}` +
+                `${s.docUrl ? ` · <a href="${esc(s.docUrl)}" target="_blank" rel="noopener">acte ↗</a>` : ""}</li>`,
             )
             .join("")}</ul>`
         : `<p class="module-note">Aucune servitude d'utilité publique détectée sur le Géoportail de
@@ -162,6 +208,8 @@ export function renderReglementaire(el: HTMLElement, r: ReglementaireResult): vo
 
     <h3 class="module-subtitle">Zonage PLU${r.surPerimetre ? ` <span class="sub-note">au centre du périmètre</span>` : ""}</h3>
     ${zonageBlock}
+
+    ${inondationBlock(r)}
 
     <h3 class="module-subtitle">Servitudes d'utilité publique</h3>
     ${supBlock}

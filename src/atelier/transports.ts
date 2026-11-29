@@ -21,7 +21,8 @@ interface Element {
   lat?: number;
   lon?: number;
   tags?: Record<string, string>;
-  members?: { type: string; role: string; geometry?: { lat: number; lon: number }[] }[];
+  members?: { type: string; ref: number; role: string }[];
+  geometry?: { lat: number; lon: number }[];
 }
 
 export interface BilanTc {
@@ -52,16 +53,21 @@ export async function chargerTransports(lat: number, lon: number, rayonM: number
   const r = Math.max(300, Math.min(rayonM * 1.2, 2000));
   const dLat = r / 110_540, dLon = r / (111_320 * Math.cos((lat * Math.PI) / 180));
   const s = lat - dLat, n = lat + dLat, w = lon - dLon, e = lon + dLon;
+  // Requête allégée (retour du 29/11, Overpass saturé) : les lignes sans
+  // géométrie (membres seuls), puis les seuls tronçons du secteur avec leur tracé.
+  const b = `${s},${w},${n},${e}`;
   const q = `[out:json][timeout:60];
-relation["type"="route"]["route"~"^(bus|trolleybus|tram|subway|light_rail|train)$"](${s},${w},${n},${e})->.r;
-.r out body geom(${s},${w},${n},${e});
+relation["type"="route"]["route"~"^(bus|trolleybus|tram|subway|light_rail|train)$"](${b})->.r;
+.r out body;
+way(r.r)(${b});
+out geom(${b});
 (
   node["highway"="bus_stop"](${s},${w},${n},${e});
   node["railway"~"^(tram_stop|station|halt|subway_entrance)$"](${s},${w},${n},${e});
 );
 out body;`;
   const data = await fetchJson<{ elements: Element[] }>(`${OVERPASS}?data=${encodeURIComponent(q)}`, {
-    cacheKey: "overpass:tc-atelier",
+    cacheKey: "overpass:tc-atelier-v2",
     ttlMs: 20 * 24 * 60 * 60 * 1000,
     timeoutMs: 75_000,
     retries: 2,
@@ -70,6 +76,8 @@ out body;`;
   const lignes: Record<ModeTc, Set<string>> = { metro: new Set(), tram: new Set(), train: new Set(), bus: new Set() };
   const vus = new Set<string>();
   let arrets = 0;
+  const traces = new Map<number, { lat: number; lon: number }[]>();
+  for (const el of data.elements) if (el.type === "way" && el.geometry) traces.set(el.id, el.geometry);
   // Les métros, trams et trains d'abord : ils seront dessinés au-dessus des bus (ordre des entités).
   const rang: Record<ModeTc, number> = { bus: 0, train: 1, tram: 2, metro: 3 };
   const routes = data.elements
@@ -84,16 +92,17 @@ out body;`;
     // Une ligne aller et une ligne retour partagent la voie : un seul tracé par ligne et par tronçon.
     const couleur = COULEUR_OK.test(t.colour ?? "") ? t.colour! : COULEURS_MODES[mode];
     for (const m of el.members ?? []) {
-      if (m.type !== "way" || !m.geometry || m.geometry.length < 2) continue;
-      if (/platform|stop/.test(m.role)) continue;
-      const cle = `${mode}|${ref}|${m.geometry[0].lat.toFixed(6)},${m.geometry[0].lon.toFixed(6)}|${m.geometry.length}`;
-      const cleInverse = `${mode}|${ref}|${m.geometry[m.geometry.length - 1].lat.toFixed(6)},${m.geometry[m.geometry.length - 1].lon.toFixed(6)}|${m.geometry.length}`;
-      if (vus.has(cle) || vus.has(cleInverse)) continue;
+      if (m.type !== "way" || /platform|stop/.test(m.role)) continue;
+      const geo = traces.get(m.ref)?.filter((p) => p && Number.isFinite(p.lat));
+      if (!geo || geo.length < 2) continue;
+      // L'aller et le retour d'une ligne empruntent le même tronçon : un seul tracé.
+      const cle = `${mode}|${ref}|${m.ref}`;
+      if (vus.has(cle)) continue;
       vus.add(cle);
       features.push({
         type: "Feature",
         properties: { genre: "ligne", mode, ref, couleur, nom: t.name ?? "" },
-        geometry: { type: "LineString", coordinates: m.geometry.filter((p) => p && Number.isFinite(p.lat)).map((p) => [p.lon, p.lat]) },
+        geometry: { type: "LineString", coordinates: geo.map((p) => [p.lon, p.lat]) },
       });
     }
   }

@@ -561,7 +561,19 @@ button { font: inherit; }
 .rk-ville { fill: var(--faint); stroke: var(--panel-2); stroke-width: 2; opacity: 0.85; }
 .rk-ville:hover { fill: var(--ink-2); }
 .rk-site { fill: var(--hot); stroke: var(--panel-2); stroke-width: 2.5; }
-.rk-lbl { fill: var(--muted); font-size: 11px; }
+.rk-ville.nommee { fill: var(--ink-2); }
+.rk-trait { stroke: var(--border-strong); stroke-width: 0.75; }
+.rk-lbl { fill: var(--muted); font-size: 10px; }
+.rk-tout { margin-top: 6px; font-size: 12px; }
+.rk-tout summary { cursor: pointer; color: var(--ink-2); }
+.rk-tout ol { list-style: none; margin: 6px 0 0; padding: 0; max-height: 260px; overflow: auto; }
+.rk-tout li { display: grid; grid-template-columns: 2.2em 1fr auto; gap: 6px; padding: 3px 4px; border-radius: 6px; }
+.rk-tout li:nth-child(odd) { background: var(--fill); }
+.rk-tout li.rk-moi { background: var(--hot); color: #fff; font-weight: 600; }
+.rk-tout li.rk-moi .an-pays { color: inherit; }
+.rk-n { color: var(--muted); font-variant-numeric: tabular-nums; }
+.rk-moi .rk-n { color: inherit; }
+.rk-v { font-variant-numeric: tabular-nums; }
 .rk-lbl-site { fill: var(--ink); font-size: 12px; font-weight: 600; }
 .an-intro { margin: 0 0 8px; font-size: 13px; color: var(--ink-2); }
 .an-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }

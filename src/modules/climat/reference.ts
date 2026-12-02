@@ -93,34 +93,74 @@ function classement(r: ClimatResult, h: ProjectionHorizon, villes: Ville[], m: M
   const hi = Math.max(...vals);
   const pad = (hi - lo) * 0.06 || 1;
   const W = 340;
-  const H = 92;
   const m0 = 12;
   const x = (v: number) => m0 + ((W - 2 * m0) * (v - lo + pad)) / (hi - lo + 2 * pad);
-  const yAxe = 52;
+  const yAxe = 40;
 
   const tri = [...pts].sort((a, b) => b.val - a.val);
   const max = tri[0];
   const min = tri[tri.length - 1];
   const rang = pts.filter((p) => p.val > site).length + 1;
 
+  // Villes nommées sous l'axe : les extrêmes, puis les plus proches du site
+  // (deux au-dessus, deux en dessous), puis des villes réparties sur l'échelle,
+  // tant qu'elles tiennent sur trois lignes sans se chevaucher.
+  const dessus = tri.filter((p) => p.val >= site);
+  const dessous = tri.filter((p) => p.val < site);
+  const voisins = [dessus[dessus.length - 1], dessous[0], dessus[dessus.length - 2], dessous[1]].filter(Boolean);
+  const reparties = [0.25, 0.5, 0.75, 0.125, 0.375, 0.625, 0.875].map((q) => tri[Math.round(q * (tri.length - 1))]);
+  const candidats = [...new Set([max, min, ...voisins, ...reparties])];
+  const LIGNES = [yAxe + 22, yAxe + 36, yAxe + 50];
+  const occupe: [number, number][][] = LIGNES.map(() => []);
+  const largeur = (t: string) => t.length * 5.6 + 6;
+  const traits: string[] = [];
+  /** Traits posés : abscisse et ligne d'étiquette atteinte. */
+  const posees: [number, number][] = [];
+  const etiquettes: string[] = [];
+  const nommees = new Set<string>();
+  for (const p of candidats) {
+    const texte = `${p.nom} ${signe(p.val, def.digits)}`;
+    const w = largeur(texte);
+    const xv = x(p.val);
+    const x0 = Math.max(0, Math.min(W - w, xv - w / 2));
+    // Une ligne libre à cet endroit, dont le trait ne traverse aucune étiquette
+    // des lignes du dessus, et qu'aucun trait déjà posé vers le bas ne traverse.
+    const k = occupe.findIndex(
+      (l, j) =>
+        l.every(([a, b]) => x0 + w < a || x0 > b) &&
+        occupe.slice(0, j).every((m) => m.every(([a, b]) => xv < a - 2 || xv > b + 2)) &&
+        posees.every(([xt, jt]) => jt <= j || xt < x0 - 2 || xt > x0 + w + 2),
+    );
+    if (k < 0) continue;
+    occupe[k].push([x0, x0 + w]);
+    posees.push([xv, k]);
+    nommees.add(p.nom);
+    traits.push(`<line x1="${xv}" x2="${xv}" y1="${yAxe + 6}" y2="${LIGNES[k] - 9}" class="rk-trait"/>`);
+    etiquettes.push(`<text x="${x0 + w / 2}" y="${LIGNES[k]}" text-anchor="middle" class="rk-lbl">${texte}</text>`);
+  }
+  const H = LIGNES[occupe.filter((l) => l.length).length - 1] + 6;
+
   const points = pts
     .map(
-      (p) => `<circle cx="${x(p.val)}" cy="${yAxe}" r="4.5" class="rk-ville"><title>${p.nom} (${p.region}) : ${signe(p.val, def.digits)}${def.unite}</title></circle>`,
+      (p) => `<circle cx="${x(p.val)}" cy="${yAxe}" r="4.5" class="rk-ville${nommees.has(p.nom) ? " nommee" : ""}"><title>${p.nom} (${p.region}) : ${signe(p.val, def.digits)}${def.unite}</title></circle>`,
     )
     .join("");
-  const etiquette = (v: number, texte: string, cls: string, y: number) => {
-    const xv = x(v);
-    const anchor = xv < 60 ? "start" : xv > W - 60 ? "end" : "middle";
-    return `<text x="${xv}" y="${y}" text-anchor="${anchor}" class="${cls}">${texte}</text>`;
-  };
+  const xs = x(site);
   const svg = `<svg viewBox="0 0 ${W} ${H}" class="rk-svg" role="img" aria-label="Hausse d'ici 2050 : le site et ${pts.length} villes françaises">
     <line x1="${m0}" x2="${W - m0}" y1="${yAxe}" y2="${yAxe}" class="rk-axe"/>
+    ${traits.join("")}
+    ${etiquettes.join("")}
     ${points}
-    <circle cx="${x(site)}" cy="${yAxe}" r="6.5" class="rk-site"><title>Le site : ${signe(site, def.digits)}${def.unite}</title></circle>
-    ${etiquette(site, `Le site : ${signe(site, def.digits)}`, "rk-lbl-site", yAxe - 16)}
-    ${etiquette(min.val, `${min.nom} ${signe(min.val, def.digits)}`, "rk-lbl", yAxe + 28)}
-    ${etiquette(max.val, `${max.nom} ${signe(max.val, def.digits)}`, "rk-lbl", yAxe + 28)}
+    <circle cx="${xs}" cy="${yAxe}" r="6.5" class="rk-site"><title>Le site : ${signe(site, def.digits)}${def.unite}</title></circle>
+    <text x="${xs}" y="${yAxe - 14}" text-anchor="${xs < 60 ? "start" : xs > W - 60 ? "end" : "middle"}" class="rk-lbl-site">Le site : ${signe(site, def.digits)}</text>
   </svg>`;
+
+  // Toutes les villes, rangées, le site à sa place.
+  const liste = [...tri.map((p) => ({ ...p, site: false })), { nom: "Le site", region: "", val: site, site: true }]
+    .sort((a, b) => b.val - a.val || (a.site ? -1 : 1))
+    .map((p, i) => `<li${p.site ? ' class="rk-moi"' : ""}><span class="rk-n">${i + 1}</span><span>${p.nom}${p.region ? `<span class="an-pays">${p.region}</span>` : ""}</span><span class="rk-v">${signe(p.val, def.digits)}${def.unite}</span></li>`)
+    .join("");
+  const tout = `<details class="rk-tout"><summary>Les ${pts.length} villes, de la plus forte à la plus faible hausse</summary><ol>${liste}</ol></details>`;
 
   const egal = (a: number, b: number) => Math.abs(a - b) < (def.digits ? 0.05 : 0.5);
   const position =
@@ -134,7 +174,8 @@ function classement(r: ClimatResult, h: ProjectionHorizon, villes: Ville[], m: M
   return `${svg}
     <p class="fiche-phrase">${def.titre}, hausse d'ici 2050 : <strong>${signe(site, def.digits)}${def.unite}</strong>
     au site, ${position}. Plus forte : ${max.nom} (${signe(max.val, def.digits)}) ; plus faible :
-    ${min.nom} (${signe(min.val, def.digits)}).</p>`;
+    ${min.nom} (${signe(min.val, def.digits)}).</p>
+    ${tout}`;
 }
 
 // --- C.4 : analogue climatique ---------------------------------------------------

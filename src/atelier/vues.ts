@@ -87,7 +87,7 @@ const DEPARTS: Depart[] = [
 ];
 const GARDEES = ["perimetre", "perimetre-projet", "repere"];
 /** Couches que les vues de départ ne touchent pas (l'esquisse importée garde son état). */
-const INTACTES = ["esquisse"];
+const INTACTES = ["esquisse", "maquette"];
 
 /** Vues de départ, complétées pour toutes les couches connues. */
 export function vuesDeDepart(idsCouches: string[]): Vue[] {

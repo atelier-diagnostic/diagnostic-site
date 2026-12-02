@@ -7,7 +7,7 @@
 
 import { IGN_WMTS, IGN_LAYERS } from "../api/endpoints";
 
-export type Famille = "Fond" | "LiDAR HD" | "Occupation du sol" | "Parcelles" | "Bâti" | "Végétation" | "Soleil" | "Chaleur" | "Urbanisme" | "Patrimoine" | "Mobilité" | "Risques · Nature" | "Repères";
+export type Famille = "Fond" | "Projet" | "LiDAR HD" | "Occupation du sol" | "Parcelles" | "Bâti" | "Végétation" | "Soleil" | "Chaleur" | "Urbanisme" | "Patrimoine" | "Mobilité" | "Risques · Nature" | "Repères";
 
 export interface CoucheDef {
   id: string;
@@ -342,6 +342,15 @@ export const COUCHES: CoucheDef[] = [
     tuiles: wms(WMS_V, "Natura_2000,Patrinat_ZNIEFF2_France,Patrinat_ZNIEFF1_France"),
   },
   {
+    id: "esquisse",
+    famille: "Projet",
+    titre: "Esquisse importée",
+    source: "Image de l'utilisateur (PNG, JPEG, WebP), gardée dans ce navigateur",
+    active: false,
+    opacite: 0.8,
+    note: "Calage par deux repères (un point de l'esquisse, puis sa position réelle, deux fois), ou par le fichier de géoréférencement livré avec l'image (.pgw, .jgw, .wld : Lambert-93, WGS84 ou Web Mercator). Similitude : position, échelle et rotation, sans déformation. L'image n'est envoyée nulle part.",
+  },
+  {
     id: "perimetre-projet",
     famille: "Repères",
     titre: "Périmètre de projet",
@@ -355,7 +364,7 @@ export const COUCHES: CoucheDef[] = [
   { id: "carroyage", famille: "Repères", titre: "Carroyage", source: "Lambert-93 (RGF93)", active: false, opacite: 0.45 },
 ];
 
-export const FAMILLES: Famille[] = ["Fond", "LiDAR HD", "Occupation du sol", "Parcelles", "Bâti", "Végétation", "Soleil", "Chaleur", "Urbanisme", "Patrimoine", "Mobilité", "Risques · Nature", "Repères"];
+export const FAMILLES: Famille[] = ["Fond", "Projet", "LiDAR HD", "Occupation du sol", "Parcelles", "Bâti", "Végétation", "Soleil", "Chaleur", "Urbanisme", "Patrimoine", "Mobilité", "Risques · Nature", "Repères"];
 
 /** Classes de hauteur (m) : rampe séquentielle claire → foncée. */
 export const HAUTEURS = [

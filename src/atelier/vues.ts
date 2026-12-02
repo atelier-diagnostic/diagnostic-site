@@ -86,13 +86,15 @@ const DEPARTS: Depart[] = [
   },
 ];
 const GARDEES = ["perimetre", "perimetre-projet", "repere"];
+/** Couches que les vues de départ ne touchent pas (l'esquisse importée garde son état). */
+const INTACTES = ["esquisse"];
 
 /** Vues de départ, complétées pour toutes les couches connues. */
 export function vuesDeDepart(idsCouches: string[]): Vue[] {
   return DEPARTS.map((d) => ({
     nom: d.nom,
     couches: Object.fromEntries(
-      idsCouches.map((id) => [id, id in d.actives ? [true, d.actives[id]] : GARDEES.includes(id) ? [true, 1] : [false, -1]]),
+      idsCouches.filter((id) => !INTACTES.includes(id)).map((id) => [id, id in d.actives ? [true, d.actives[id]] : GARDEES.includes(id) ? [true, 1] : [false, -1]]),
     ) as Vue["couches"],
     reglages: d.reglages ?? {},
     coches: d.coches ?? {},

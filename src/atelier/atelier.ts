@@ -44,6 +44,11 @@ import { creerCoucheCanopee3D } from "./canopee3d";
 import { creerCoucheBati3D, type BilanBati3D } from "./bati3d";
 import { creerCoucheContours3D } from "./contours3d";
 import { chargerTransports, COULEURS_MODES, LIBELLES_MODES, type ModeTc } from "./transports";
+import {
+  ancresDepuisWorld, ancresProvisoires, carteVersPixel, coins as coinsEsquisse, ecrireEsquisse, effacerEsquisse, EXT_WORLD,
+  lectureCalage, lireEsquisse, papierTransparent, preparerImage, similitude, translater, versMerc,
+  type Ancre, type EsquisseStockee,
+} from "./esquisse";
 import { scenesEte, statsLst, tuilesLst, datePassage, RAMPE_LST, type SceneLandsat } from "../core/landsat-lst";
 import { grilleSursol } from "../core/sursol-lidar";
 import { analyserCanopee, CLASSES_HAUTEUR, type CanopeeLidar } from "../core/canopee-lidar";
@@ -262,6 +267,20 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
               <button type="button" data-parcelles="sans" aria-pressed="true">Sans aplat</button>
               <button type="button" data-parcelles="aplat" aria-pressed="false">Parcelles colorées</button>
             </div>`
+        : c.id === "esquisse"
+          ? `<div class="at-esq" data-esq>
+              <p class="at-esq-vide" data-esq-vide>Aucune image. Croquis scanné, export de plan, capture : PNG, JPEG ou WebP, avec son fichier de géoréférencement s'il existe.</p>
+              <p class="at-esq-nom" data-esq-nom hidden></p>
+              <p class="at-note" data-esq-calage hidden></p>
+              <div class="at-esq-actions">
+                <button type="button" class="at-bouton" data-esq-action="importer">Importer une image…</button>
+                <button type="button" class="at-bouton" data-esq-action="caler" hidden title="Cliquez un repère sur l'esquisse, puis sa position réelle sur la carte ; deux fois">Caler par 2 points</button>
+                <button type="button" class="at-bouton" data-esq-action="ajuster" aria-pressed="false" hidden title="Poignées sur la carte : ① et ② tournent et mettent à l'échelle, ✥ déplace">Ajuster</button>
+                <button type="button" class="at-bouton" data-esq-action="retirer" hidden>Retirer</button>
+              </div>
+              <label class="at-chip" data-esq-papier-ligne hidden title="Le blanc du papier devient transparent, les traits gardent leur couleur : un calque posé sur la carte"><input type="checkbox" data-esq-papier> Papier blanc transparent</label>
+              <input type="file" data-esq-fichier hidden multiple accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp,.pgw,.pngw,.jgw,.jpgw,.jpegw,.wld,.wpw,.tfw">
+            </div>`
         : c.id === "lst"
           ? `<label class="at-lst-scene"><span>Scène</span><select data-lst-scene disabled aria-label="Date de la scène Landsat"><option>à charger</option></select></label>
             <div class="at-lst-legende" data-lst-legende hidden></div>`
@@ -413,6 +432,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         </button>
       </div>
       <div class="at-coupe-aide" hidden>Cliquez le point A <span class="at-note">· Échap pour annuler</span></div>
+      <div class="at-coupe-aide at-esq-aide" hidden><span data-esq-aide-texte></span> <span class="at-note">· Échap pour annuler</span></div>
       <section class="at-coupe" aria-label="Coupe de terrain" hidden>
         <div class="at-coupe-entete">
           <h3>Coupe A–B</h3>
@@ -939,6 +959,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (id === "equipements" && e.actif) void dessinerEquipements();
     if (id === "tc" && e.actif) void dessinerTransports();
     if (id === "lst" && e.actif) void chargerLst();
+    if (id === "esquisse") placerCoucheEsquisse();
     if (id.startsWith("patrimoine-") && e.actif) void dessinerPatrimoine();
     if (id === "repere" && marker) {
       const el = marker.getElement();
@@ -1252,6 +1273,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       map.easeTo({ pitch: mode3d ? 55 : 0, bearing: mode3d ? -20 : 0, duration: 600 });
       appliquer("bati");
       appliquer("arbres");
+      appliquer("esquisse");
       majTerrain();
       majCoupe3D(true);
     }),
@@ -1745,6 +1767,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
 
   function commencerCoupe(): void {
     fermerCoupe();
+    if (calageEnCours()) finirCalage(true);
     trace = "A";
     coupeBtn.setAttribute("aria-pressed", "true");
     coupeAide.hidden = false;
@@ -1802,8 +1825,14 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && trace !== "aucun") fermerCoupe();
+    if (ev.key === "Escape" && calageEnCours()) finirCalage(true);
   });
   map.on("click", (ev) => {
+    if (calageEnCours()) {
+      evtCoupe = ev.originalEvent; // pas de fiche d'information pour ce clic
+      clicCalage(ev.lngLat.lng, ev.lngLat.lat);
+      return;
+    }
     if (choixParcelles && trace === "aucun") {
       choixParcelles(ev.lngLat.lat, ev.lngLat.lng);
       return;
@@ -2061,7 +2090,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     }
   }
   map.on("click", "tc-arrets", (ev) => {
-    if (choixParcelles || trace !== "aucun" || ev.originalEvent === evtCoupe) return;
+    if (choixParcelles || calageEnCours() || trace !== "aucun" || ev.originalEvent === evtCoupe) return;
     const p = ev.features?.[0]?.properties as { nom?: string; mode?: ModeTc } | undefined;
     if (!p) return;
     new maplibregl.Popup({ closeButton: false, maxWidth: "240px" })
@@ -2168,7 +2197,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     }
   }
   map.on("click", "equipements", (ev) => {
-      if (choixParcelles || trace !== "aucun" || ev.originalEvent === evtCoupe) return; // tracé d'une coupe en cours
+      if (choixParcelles || calageEnCours() || trace !== "aucun" || ev.originalEvent === evtCoupe) return; // tracé d'une coupe en cours
     const f = ev.features?.[0];
     if (!f) return;
     const pr = f.properties as { nom: string; titre: string; minutes: number };
@@ -2211,7 +2240,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   }
   for (const lid of ["patrimoine-mh", "patrimoine-abords", "patrimoine-sites", "patrimoine-spr"]) {
     map.on("click", lid, (ev) => {
-      if (choixParcelles || trace !== "aucun" || ev.originalEvent === evtCoupe) return; // tracé d'une coupe en cours
+      if (choixParcelles || calageEnCours() || trace !== "aucun" || ev.originalEvent === evtCoupe) return; // tracé d'une coupe en cours
       const f = ev.features?.[0];
       if (!f) return;
       const pr = f.properties as { nom: string; titre: string; type: string };
@@ -2406,6 +2435,333 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     }),
   );
 
+  // --- Esquisse importée (image du projet posée sur la carte) ---------------------------
+  let esquisse: EsquisseStockee | null = null;
+  let urlEsquisse = "";
+  /** Image « papier transparent », calculée une fois par image. */
+  let papierCache: { source: Blob; rendu: Blob } | null = null;
+  /** Calage par deux points : repère sur l'esquisse (s), puis position réelle (c), deux fois. */
+  let etape: "aucun" | "s1" | "c1" | "s2" | "c2" = "aucun";
+  let calSrc: { u: number; v: number }[] = [];
+  let calDst: [number, number][] = [];
+  let ancresAvantCalage: [Ancre, Ancre] | null = null;
+  const mkCal: maplibregl.Marker[] = [];
+  let poignees: maplibregl.Marker[] = [];
+  const esqAide = q<HTMLElement>(".at-esq-aide");
+  const esqAideTexte = q<HTMLElement>("[data-esq-aide-texte]");
+  const esqFichier = q<HTMLInputElement>("[data-esq-fichier]");
+  const esqPapier = q<HTMLInputElement>("[data-esq-papier]");
+  const btnEsq = (a: string) => q<HTMLButtonElement>(`[data-esq-action="${a}"]`);
+  function calageEnCours(): boolean {
+    return etape !== "aucun";
+  }
+  const frEsq = (v: number, d = 1) => v.toLocaleString("fr-FR", { maximumFractionDigits: d });
+
+  function placerCoucheEsquisse(): void {
+    if (!map.getLayer("esquisse")) return;
+    // 2D : au-dessus du bâti et des couches thématiques, sous les repères ;
+    // 3D : sous les volumes (posée au sol, elle ne les recouvre pas).
+    const avant = mode3d ? "bati-2d" : map.getLayer("bati-lidar-3d") ? "bati-lidar-3d" : "carroyage";
+    map.moveLayer("esquisse", avant);
+  }
+  function majCoordonneesEsquisse(): void {
+    if (esquisse) (map.getSource("esquisse") as maplibregl.ImageSource | undefined)?.setCoordinates(coinsEsquisse(esquisse));
+  }
+  async function afficherEsquisse(): Promise<void> {
+    await pret;
+    if (!esquisse) {
+      if (map.getLayer("esquisse")) map.removeLayer("esquisse");
+      if (map.getSource("esquisse")) map.removeSource("esquisse");
+      if (urlEsquisse) URL.revokeObjectURL(urlEsquisse);
+      urlEsquisse = "";
+      return;
+    }
+    let blob = esquisse.image;
+    if (esquisse.papier) {
+      if (papierCache?.source !== esquisse.image) papierCache = { source: esquisse.image, rendu: await papierTransparent(esquisse.image) };
+      blob = papierCache.rendu;
+    }
+    const url = URL.createObjectURL(blob);
+    const coordinates = coinsEsquisse(esquisse);
+    const src = map.getSource("esquisse") as maplibregl.ImageSource | undefined;
+    if (src) src.updateImage({ url, coordinates });
+    else {
+      map.addSource("esquisse", { type: "image", url, coordinates });
+      map.addLayer({ id: "esquisse", type: "raster", source: "esquisse", paint: { "raster-opacity": etat.get("esquisse")!.opacite, "raster-fade-duration": 0 } }, "carroyage");
+    }
+    const ancienne = urlEsquisse;
+    urlEsquisse = url;
+    if (ancienne) setTimeout(() => URL.revokeObjectURL(ancienne), 5000);
+    appliquer("esquisse");
+  }
+  function majPanneauEsquisse(): void {
+    const e = esquisse;
+    q<HTMLElement>("[data-esq-vide]").hidden = !!e;
+    const nom = q<HTMLElement>("[data-esq-nom]");
+    nom.hidden = !e;
+    const cal = q<HTMLElement>("[data-esq-calage]");
+    cal.hidden = !e;
+    for (const a of ["caler", "ajuster", "retirer"]) btnEsq(a).hidden = !e;
+    q<HTMLElement>("[data-esq-papier-ligne]").hidden = !e;
+    btnEsq("importer").textContent = e ? "Remplacer…" : "Importer une image…";
+    if (!e) return;
+    nom.textContent = `${e.nom} · ${e.largeur} × ${e.hauteur} px`;
+    esqPapier.checked = e.papier;
+    const { mParPixel, rotation } = lectureCalage(e);
+    const dims = `${frEsq(e.largeur * mParPixel, 0)} × ${frEsq(e.hauteur * mParPixel, 0)} m`;
+    cal.textContent =
+      e.calage === "provisoire"
+        ? `Placement provisoire (${dims}, nord en haut) : calez l'esquisse par 2 points.`
+        : `Calée ${e.calage === "fichier" ? `par fichier de géoréférencement (${e.systeme})` : "par 2 points"} : ${frEsq(mParPixel * 100, 1)} cm par pixel, ${dims}, ${Math.abs(rotation) < 0.05 ? "nord en haut" : `rotation ${frEsq(Math.abs(rotation), 1)}° ${rotation > 0 ? "sens horaire" : "sens antihoraire"}`}.`;
+  }
+  async function sauverEsquisse(): Promise<void> {
+    majPanneauEsquisse();
+    if (esquisse && !(await ecrireEsquisse(esquisse))) etatCouche("esquisse", "Ce navigateur ne garde pas l'image (navigation privée ou espace plein) : elle sera perdue au rechargement.");
+  }
+  function cadrerEsquisse(): void {
+    if (!esquisse) return;
+    const c = coinsEsquisse(esquisse);
+    const lons = c.map((p) => p[0]), lats = c.map((p) => p[1]);
+    map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 60, duration: 600, maxZoom: 19 });
+  }
+
+  // Import : l'image, avec son fichier de géoréférencement s'il est choisi en même temps.
+  btnEsq("importer").addEventListener("click", () => esqFichier.click());
+  esqFichier.addEventListener("change", async () => {
+    const fichiers = [...(esqFichier.files ?? [])];
+    esqFichier.value = "";
+    if (!fichiers.length) return;
+    const img = fichiers.find((f) => /^image\/(png|jpeg|webp)$/.test(f.type) || /\.(png|jpe?g|webp)$/i.test(f.name));
+    const world = fichiers.find((f) => EXT_WORLD.test(f.name));
+    if (!img) {
+      etatCouche(
+        "esquisse",
+        fichiers.some((f) => /\.(tiff?|pdf|dwg|dxf|svg)$/i.test(f.name))
+          ? "Ce format n'est pas lu : exportez l'esquisse en PNG ou JPEG (avec son .pgw ou .jgw pour un calage automatique)."
+          : "Choisissez une image PNG, JPEG ou WebP.",
+      );
+      return;
+    }
+    etatCouche("esquisse", "Lecture de l'image…");
+    try {
+      const p = await preparerImage(img);
+      const centre = map.getCenter();
+      const pres = site ? { lon: site.lon, lat: site.lat } : { lon: centre.lng, lat: centre.lat };
+      let ancres: [Ancre, Ancre] | null = null;
+      let calage: EsquisseStockee["calage"] = "provisoire";
+      let systeme: string | undefined;
+      let msg = p.reduite ? `Image réduite à ${p.largeur} × ${p.hauteur} px (côté maximal 4096 px). ` : "";
+      if (world) {
+        // Le fichier décrit l'image d'origine : on le lit à ses dimensions, puis on ramène aux pixels gardés.
+        const w = ancresDepuisWorld(await world.text(), p.origine.largeur, p.origine.hauteur, pres);
+        const k = p.largeur / p.origine.largeur;
+        if (w && w.distanceKm < 50) {
+          ancres = w.ancres.map((a) => ({ ...a, u: a.u * k, v: a.v * k })) as [Ancre, Ancre];
+          calage = "fichier";
+          systeme = w.systeme;
+        } else
+          msg += w
+            ? `Le fichier de géoréférencement pose l'image à ${frEsq(w.distanceKm, 0)} km du site (système non reconnu) : placement provisoire. `
+            : "Fichier de géoréférencement illisible : placement provisoire. ";
+      }
+      if (!ancres) {
+        // Au centre de la vue, sur 60 % de sa largeur.
+        const b = map.getBounds();
+        const largeurVue = Math.abs(versMerc(b.getEast(), centre.lat)[0] - versMerc(b.getWest(), centre.lat)[0]) * Math.cos((centre.lat * Math.PI) / 180);
+        ancres = ancresProvisoires(p.largeur, p.hauteur, centre.lng, centre.lat, Math.min(2000, largeurVue * 0.6));
+      }
+      finirAjustement();
+      if (calageEnCours()) finirCalage(true);
+      esquisse = { nom: img.name.replace(/\.[^.]+$/, ""), image: p.image, largeur: p.largeur, hauteur: p.hauteur, papier: esquisse?.papier ?? false, ancres, calage, systeme };
+      basculerCouche("esquisse", true);
+      await afficherEsquisse();
+      await sauverEsquisse();
+      etatCouche("esquisse", msg.trim());
+      if (calage === "provisoire") commencerCalage();
+      else cadrerEsquisse();
+    } catch {
+      etatCouche("esquisse", "Image illisible par le navigateur.");
+    }
+  });
+
+  // Calage par deux points.
+  function texteEtape(): void {
+    esqAideTexte.textContent =
+      etape === "s1" ? "① Cliquez un repère sur l'esquisse (angle de bâtiment, carrefour…)"
+      : etape === "c1" ? "① Cliquez sa position réelle sur la carte"
+      : etape === "s2" ? "② Cliquez un second repère sur l'esquisse, loin du premier"
+      : etape === "c2" ? "② Cliquez sa position réelle sur la carte"
+      : "";
+  }
+  function marqueurCalage(texte: string, classe: string, p: [number, number]): maplibregl.Marker {
+    const el = document.createElement("div");
+    el.className = `at-esq-pt ${classe}`;
+    el.textContent = texte;
+    const mk = new maplibregl.Marker({ element: el }).setLngLat(p).addTo(map);
+    mkCal.push(mk);
+    return mk;
+  }
+  function commencerCalage(): void {
+    if (!esquisse) return;
+    if (trace !== "aucun" || profil || ptA) fermerCoupe();
+    finirAjustement();
+    basculerCouche("esquisse", true);
+    ancresAvantCalage = esquisse.ancres.map((a) => ({ ...a })) as [Ancre, Ancre];
+    etape = "s1";
+    calSrc = [];
+    calDst = [];
+    esqAide.hidden = false;
+    texteEtape();
+    map.getCanvas().style.cursor = "crosshair";
+    btnEsq("caler").setAttribute("aria-pressed", "true");
+  }
+  function finirCalage(annule: boolean): void {
+    if (annule && esquisse && ancresAvantCalage) {
+      esquisse.ancres = ancresAvantCalage;
+      majCoordonneesEsquisse();
+    }
+    etape = "aucun";
+    calSrc = [];
+    calDst = [];
+    ancresAvantCalage = null;
+    mkCal.splice(0).forEach((m) => m.remove());
+    esqAide.hidden = true;
+    map.getCanvas().style.cursor = "";
+    btnEsq("caler").setAttribute("aria-pressed", "false");
+  }
+  function clicCalage(lon: number, lat: number): void {
+    const e = esquisse;
+    if (!e) return finirCalage(true);
+    if (etape === "s1" || etape === "s2") {
+      const [u, v] = carteVersPixel(similitude(e.ancres), lon, lat);
+      if (u < 0 || v < 0 || u > e.largeur || v > e.hauteur) {
+        esqAideTexte.textContent = "Ce point est hors de l'esquisse : cliquez sur l'image.";
+        return;
+      }
+      if (etape === "s2" && Math.hypot(u - calSrc[0].u, v - calSrc[0].v) < Math.max(e.largeur, e.hauteur) * 0.05) {
+        esqAideTexte.textContent = "② Trop près du premier repère : choisissez-en un plus éloigné sur l'esquisse.";
+        return;
+      }
+      calSrc.push({ u, v });
+      marqueurCalage(etape === "s1" ? "1" : "2", "source", [lon, lat]);
+      etape = etape === "s1" ? "c1" : "c2";
+    } else if (etape === "c1") {
+      calDst.push([lon, lat]);
+      // L'esquisse glisse aussitôt sur ce premier point : le second repère se trouve plus facilement.
+      const s = versMerc(...mkCal[0].getLngLat().toArray() as [number, number]);
+      const c = versMerc(lon, lat);
+      e.ancres = translater(e.ancres, c[0] - s[0], c[1] - s[1]);
+      majCoordonneesEsquisse();
+      mkCal.splice(0).forEach((m) => m.remove());
+      marqueurCalage("1", "cible", [lon, lat]);
+      etape = "s2";
+    } else if (etape === "c2") {
+      const p1 = versMerc(...calDst[0]), p2 = versMerc(lon, lat);
+      if (Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) < 1) {
+        esqAideTexte.textContent = "② Trop près du premier point : cliquez la position réelle du second repère.";
+        return;
+      }
+      e.ancres = [
+        { ...calSrc[0], lon: calDst[0][0], lat: calDst[0][1] },
+        { ...calSrc[1], lon, lat },
+      ];
+      e.calage = "points";
+      e.systeme = undefined;
+      majCoordonneesEsquisse();
+      finirCalage(false);
+      void sauverEsquisse();
+      etatCouche("esquisse", "");
+      return;
+    }
+    texteEtape();
+  }
+  btnEsq("caler").addEventListener("click", () => (calageEnCours() ? finirCalage(true) : commencerCalage()));
+
+  // Ajustement : poignées ① et ② (rotation et échelle autour de l'autre), ✥ (déplacement).
+  function finirAjustement(): void {
+    if (!poignees.length) return;
+    poignees.forEach((m) => m.remove());
+    poignees = [];
+    btnEsq("ajuster").setAttribute("aria-pressed", "false");
+  }
+  function commencerAjustement(): void {
+    const e = esquisse;
+    if (!e) return;
+    if (calageEnCours()) finirCalage(true);
+    basculerCouche("esquisse", true);
+    const poignee = (texte: string, classe: string, p: [number, number]) => {
+      const el = document.createElement("div");
+      el.className = `at-esq-pt ${classe}`;
+      el.textContent = texte;
+      return new maplibregl.Marker({ element: el, draggable: true }).setLngLat(p).addTo(map);
+    };
+    const milieu = (): [number, number] => {
+      const a = versMerc(e.ancres[0].lon, e.ancres[0].lat), b = versMerc(e.ancres[1].lon, e.ancres[1].lat);
+      return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    };
+    const centreLngLat = (): [number, number] => {
+      const [x, y] = milieu();
+      return [(x / 6378137) * (180 / Math.PI), (2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * (180 / Math.PI)];
+    };
+    const m1 = poignee("1", "cible", [e.ancres[0].lon, e.ancres[0].lat]);
+    const m2 = poignee("2", "cible", [e.ancres[1].lon, e.ancres[1].lat]);
+    const mc = poignee("✥", "centre", centreLngLat());
+    const tourner = (i: 0 | 1, m: maplibregl.Marker) => () => {
+      const { lng, lat } = m.getLngLat();
+      e.ancres[i] = { ...e.ancres[i], lon: lng, lat };
+      if (e.calage === "provisoire" || e.calage === "fichier") e.calage = "points";
+      majCoordonneesEsquisse();
+      mc.setLngLat(centreLngLat());
+    };
+    m1.on("drag", tourner(0, m1));
+    m2.on("drag", tourner(1, m2));
+    let depart = milieu();
+    mc.on("dragstart", () => (depart = milieu()));
+    mc.on("drag", () => {
+      const { lng, lat } = mc.getLngLat();
+      const p = versMerc(lng, lat);
+      e.ancres = translater(e.ancres, p[0] - depart[0], p[1] - depart[1]);
+      depart = p;
+      if (e.calage === "provisoire" || e.calage === "fichier") e.calage = "points";
+      majCoordonneesEsquisse();
+      m1.setLngLat([e.ancres[0].lon, e.ancres[0].lat]);
+      m2.setLngLat([e.ancres[1].lon, e.ancres[1].lat]);
+    });
+    for (const m of [m1, m2, mc]) m.on("dragend", () => void sauverEsquisse());
+    poignees = [m1, m2, mc];
+    btnEsq("ajuster").setAttribute("aria-pressed", "true");
+  }
+  btnEsq("ajuster").addEventListener("click", () => (poignees.length ? finirAjustement() : commencerAjustement()));
+
+  btnEsq("retirer").addEventListener("click", async () => {
+    if (!esquisse || !confirm(`Retirer l'esquisse « ${esquisse.nom} » de l'atelier ? Votre fichier d'origine n'est pas touché.`)) return;
+    finirAjustement();
+    if (calageEnCours()) finirCalage(true);
+    esquisse = null;
+    papierCache = null;
+    await effacerEsquisse();
+    await afficherEsquisse();
+    majPanneauEsquisse();
+    etatCouche("esquisse", "");
+    basculerCouche("esquisse", false);
+  });
+  esqPapier.addEventListener("change", async () => {
+    if (!esquisse) return;
+    esquisse.papier = esqPapier.checked;
+    if (esquisse.papier) etatCouche("esquisse", "Traitement du papier…");
+    await afficherEsquisse();
+    etatCouche("esquisse", "");
+    await sauverEsquisse();
+  });
+  // Esquisse gardée d'une session à l'autre : elle revient, affichée.
+  void lireEsquisse().then(async (e) => {
+    if (!e || esquisse) return;
+    esquisse = e;
+    majPanneauEsquisse();
+    basculerCouche("esquisse", true);
+    await afficherEsquisse();
+  });
+
   // --- Données dépendant du site ---------------------------------------------------
   const charge = new Set<string>();
   function etatCouche(id: string, texte: string): void {
@@ -2530,7 +2886,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   // --- Fiche d'un bâtiment ----------------------------------------------------------
   for (const lid of ["bati-2d", "bati-3d"]) {
     map.on("click", lid, (e) => {
-      if (choixParcelles || trace !== "aucun" || e.originalEvent === evtCoupe) return; // tracé d'une coupe en cours
+      if (choixParcelles || calageEnCours() || trace !== "aucun" || e.originalEvent === evtCoupe) return; // tracé d'une coupe en cours
       const p = e.features?.[0]?.properties as Record<string, unknown> | undefined;
       if (!p) return;
       const lignes = [
@@ -2781,6 +3137,11 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         if (c.id === "perimetre-projet") {
           if (!site?.perimetre) continue; // rien à légender
           it.pastilles = [{ couleur: "#c4322b", libelle: "périmètre de projet" }];
+        }
+        if (c.id === "esquisse") {
+          if (!esquisse) continue;
+          it.titre = `Esquisse : ${esquisse.nom}`;
+          it.source = esquisse.calage === "fichier" ? `Document du projet, géoréférencé (${esquisse.systeme ?? "fichier joint"})` : "Document du projet, calé à la main sur deux repères";
         }
         if (c.id === "cosia") it.titre = `CoSIA ${millesime}`;
         if (c.id === "carroyage") it.titre = `Carroyage Lambert-93, pas de ${pas} m`;

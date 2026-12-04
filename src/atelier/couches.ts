@@ -143,17 +143,6 @@ export const COUCHES: CoucheDef[] = [
     note: "Hauteur au-dessus du sol (bâtiments, arbres) : utile pour lire la canopée et les volumes.",
   },
   {
-    id: "lidar-classes",
-    famille: "LiDAR HD",
-    titre: "Classes du nuage de points",
-    source: "IGN LiDAR HD",
-    active: false,
-    opacite: 0.75,
-    tuiles: wmts({ layer: "IGNF_LIDAR-HD_CLASS", format: "image/png" }),
-    zoomMax: 18,
-    note: "Sol, végétation basse, moyenne et haute, bâtiments, eau… tels que classés par l'IGN.",
-  },
-  {
     id: "cosia",
     famille: "Occupation du sol",
     titre: "CoSIA, couverture du sol",

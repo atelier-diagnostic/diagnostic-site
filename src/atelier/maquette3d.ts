@@ -31,6 +31,8 @@ export interface ReglagesMaquette {
   decalage: number;
   /** Teinte neutre (grège) ou matériaux du fichier. */
   neutre: boolean;
+  /** Bâti existant masqué sous l'emprise de la maquette (vrai par défaut). */
+  masquer?: boolean;
 }
 
 export interface MaquetteStockee {
@@ -185,6 +187,26 @@ export interface CoucheMaquette3D extends maplibregl.CustomLayerInterface {
   setSoleil(s: { azimut: number; hauteur: number; couleur: number; intensite: number } | null): void;
   /** Dimensions au sol et hauteur (m), après unité et axe. */
   dimensions(): { l: number; p: number; h: number } | null;
+  /** Emprise au sol de la maquette placée : enveloppe convexe [lon, lat] des sommets. */
+  empreinte(): [number, number][] | null;
+}
+
+/** Enveloppe convexe (chaîne monotone d'Andrew), points [x, y]. */
+function enveloppe(pts: [number, number][]): [number, number][] {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const croix = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const bas: [number, number][] = [], haut: [number, number][] = [];
+  for (const q of p) {
+    while (bas.length >= 2 && croix(bas[bas.length - 2], bas[bas.length - 1], q) <= 0) bas.pop();
+    bas.push(q);
+  }
+  for (let i = p.length - 1; i >= 0; i--) {
+    const q = p[i];
+    while (haut.length >= 2 && croix(haut[haut.length - 2], haut[haut.length - 1], q) <= 0) haut.pop();
+    haut.push(q);
+  }
+  return bas.slice(0, -1).concat(haut.slice(0, -1));
 }
 
 const MAX_TRIANGLES_ARETES = 400_000;
@@ -353,6 +375,29 @@ export function creerCoucheMaquette3D(id: string): CoucheMaquette3D {
         ciel.intensity = 0.85 + 0.35 * s.intensite;
       }
       map?.triggerRepaint();
+    },
+    empreinte() {
+      if (!lue || !regl) return null;
+      placer();
+      cadre.updateMatrixWorld(true);
+      // Sommets au sol, dans le repère local (x est, z sud), échantillonnés.
+      const pts: [number, number][] = [];
+      const v = new THREE.Vector3();
+      lue.objet.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        const pos = mesh.isMesh ? (mesh.geometry?.attributes.position as THREE.BufferAttribute | undefined) : undefined;
+        if (!pos) return;
+        const pas = Math.max(1, Math.floor(pos.count / 20_000));
+        for (let i = 0; i < pos.count; i += pas) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+          pts.push([v.x, v.z]);
+        }
+      });
+      if (pts.length < 3) return null;
+      return enveloppe(pts).map(([x, z]) => {
+        const ll = new maplibregl.MercatorCoordinate(origine.x + x * echelle, origine.y + z * echelle, 0).toLngLat();
+        return [ll.lng, ll.lat] as [number, number];
+      });
     },
     dimensions() {
       if (!lue || !regl) return null;

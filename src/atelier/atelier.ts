@@ -43,6 +43,7 @@ import { creerCoucheCoupe3D } from "./coupe3d";
 import { creerCoucheCanopee3D } from "./canopee3d";
 import { creerCoucheBati3D, type BilanBati3D } from "./bati3d";
 import { creerCoucheContours3D } from "./contours3d";
+import { pointInPolygon } from "../core/geo";
 import {
   axeProbable, creerCoucheMaquette3D, ecrireMaquette, effacerMaquette, formatDe, lireMaquette, lireMaquetteStockee,
   placementLambert93, UNITES, uniteProbable, type MaquetteLue, type MaquetteStockee,
@@ -296,6 +297,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
                 <label class="at-maq-rot">Rotation <span><input type="range" min="-180" max="180" step="0.5" data-maq="rotation-curseur" aria-label="Rotation"><input type="number" step="0.5" data-maq="rotation" aria-label="Rotation en degrés"> °</span></label>
                 <label>Hauteur sur le sol <span><input type="number" step="0.1" data-maq="decalage" aria-label="Hauteur sur le sol en mètres"> m</span></label>
                 <label class="at-chip"><input type="checkbox" data-maq="neutre"> Teinte neutre</label>
+                <label class="at-chip" title="Les bâtiments existants dont le centre est sous l'emprise de la maquette disparaissent du plan, des volumes, des ombres et de la coupe"><input type="checkbox" data-maq="masquer"> Masquer le bâti existant dessous</label>
               </div>
               <div class="at-esq-actions">
                 <button type="button" class="at-bouton" data-maq-action="importer">Importer une maquette…</button>
@@ -969,7 +971,14 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       if (lid === "canopee-3d") coucheCanopee3D.setOpacite(e.opacite);
       if (lid === "bati-lidar-3d") coucheBati3D.setOpacite(e.opacite);
       if (lid === "bati-contours-3d") coucheContours3D.setOpacite(e.opacite);
-      if (lid === "maquette") coucheMaquette.setOpacite(e.opacite);
+      if (lid === "maquette") {
+        coucheMaquette.setOpacite(e.opacite);
+        // Maquette affichée ou masquée : le bâti existant dessous revient ou disparaît.
+        if (e.actif !== maquetteVisible) {
+          maquetteVisible = e.actif;
+          if (maquette) publierBati();
+        }
+      }
       if (lid === "course-3d") coucheCourse.setOpacite(e.opacite);
       if (lid === "arbres") map.setPaintProperty(lid, "circle-stroke-opacity", e.opacite);
       if (lid === "courbes-cotes") map.setPaintProperty(lid, "text-opacity", e.opacite);
@@ -2824,6 +2833,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       (d ? `${fr0(d.l)} × ${fr0(d.p)} m au sol, ${fr0(d.h)} m de haut · ` : "") +
       `${m.lue.triangles.toLocaleString("fr-FR")} triangles` +
       (m.stockee.georef ? " · placée d'après ses coordonnées Lambert-93" : "") +
+      (nbMasques ? ` · ${nbMasques} bâtiment${nbMasques > 1 ? "s" : ""} existant${nbMasques > 1 ? "s" : ""} masqué${nbMasques > 1 ? "s" : ""}` : "") +
       (d && (Math.max(d.l, d.p) > 3000 || Math.max(d.l, d.p, d.h) < 1) ? " · dimensions inhabituelles : vérifiez l'unité" : "");
     champMaq<HTMLSelectElement>("unite").value = String(r.unite);
     champMaq<HTMLSelectElement>("axe").value = r.axe;
@@ -2831,6 +2841,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     champMaq<HTMLInputElement>("rotation-curseur").value = String(r.rotation);
     champMaq<HTMLInputElement>("decalage").value = String(r.decalage);
     champMaq<HTMLInputElement>("neutre").checked = r.neutre;
+    champMaq<HTMLInputElement>("masquer").checked = r.masquer !== false;
     // Teinte du fichier sans objet pour l'OBJ (le .mtl n'est pas lu).
     champMaq<HTMLInputElement>("neutre").disabled = !m.lue.materiaux;
   }
@@ -2839,7 +2850,19 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     coucheMaquette.setReglages(maquette.stockee.reglages);
     poigneeMaquette?.setLngLat([maquette.stockee.reglages.lon, maquette.stockee.reglages.lat]);
     majPanneauMaquette();
-    if (sauver) void sauverMaquette();
+    if (sauver) {
+      void sauverMaquette();
+      publierBati(); // emprise changée : bâti existant masqué à nouveau
+    }
+  }
+  /** Bâtiments existants masqués par la maquette (affiché dans le panneau). */
+  let nbMasques = 0;
+  let maquetteVisible = false;
+  /** Emprise de la maquette où le bâti existant disparaît ; null si rien à masquer. */
+  function zoneMasquee(): { lat: number; lon: number }[] | null {
+    if (!maquette || maquette.stockee.reglages.masquer === false || !etat.get("maquette")!.actif) return null;
+    const e = coucheMaquette.empreinte();
+    return e && e.length >= 3 ? e.map(([lon, lat]) => ({ lon, lat })) : null;
   }
   async function sauverMaquette(): Promise<void> {
     if (maquette && !(await ecrireMaquette(maquette.stockee)))
@@ -2901,6 +2924,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       coucheMaquette.setMaquette(lue, stockee.reglages);
       basculerCouche("maquette", true);
       majPanneauMaquette();
+      publierBati();
       await sauverMaquette();
       etatCouche(
         "maquette",
@@ -3010,6 +3034,11 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     maquette.stockee.reglages.decalage = v;
     majReglagesMaquette();
   });
+  champMaq<HTMLInputElement>("masquer").addEventListener("change", (e) => {
+    if (!maquette) return;
+    maquette.stockee.reglages.masquer = (e.target as HTMLInputElement).checked;
+    majReglagesMaquette();
+  });
   champMaq<HTMLInputElement>("neutre").addEventListener("change", (e) => {
     if (!maquette) return;
     maquette.stockee.reglages.neutre = (e.target as HTMLInputElement).checked;
@@ -3022,6 +3051,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     maquette = null;
     coucheMaquette.setMaquette(null, null);
     await effacerMaquette();
+    publierBati();
     majPanneauMaquette();
     etatCouche("maquette", "");
     basculerCouche("maquette", false);
@@ -3037,6 +3067,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       coucheMaquette.setMaquette(lue, s.reglages);
       majPanneauMaquette();
       basculerCouche("maquette", true);
+      publierBati();
     } catch {
       etatCouche("maquette", "La maquette gardée n'a pas pu être relue : importez-la de nouveau.");
     }
@@ -3051,6 +3082,51 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     p.textContent = texte;
   }
 
+  /** Bâtiments chargés pour le site, avant tout masquage par la maquette. */
+  type BatiSite = { data: BuildingsResult; ctx: SiteContext };
+  let batiComplet: BatiSite | null = null;
+  let batiPublie: { source: BatiSite; cle: string } | null = null;
+  /**
+   * Diffuse les bâtiments à toutes les couches qui en dépendent (2D, extrusions,
+   * arêtes, volumes LiDAR, ombres, heures de soleil, coupe), sans ceux que la
+   * maquette importée remplace.
+   */
+  function publierBati(): void {
+    if (!batiComplet || site !== batiComplet.ctx) return;
+    const { ctx } = batiComplet;
+    const zone = zoneMasquee();
+    const masques = zone ? batiComplet.data.buildings.map((b, k) => (sousMaquette(b.polygon, zone) ? k : -1)).filter((k) => k >= 0) : [];
+    // Rien n'a changé depuis la dernière diffusion : on évite de tout recalculer (volumes LiDAR, ombres).
+    const cle = masques.join(",");
+    if (batiPublie?.source === batiComplet && batiPublie.cle === cle) return;
+    batiPublie = { source: batiComplet, cle };
+    const exclus = new Set(masques);
+    const data: BuildingsResult = masques.length ? { ...batiComplet.data, buildings: batiComplet.data.buildings.filter((_, k) => !exclus.has(k)) } : batiComplet.data;
+    nbMasques = masques.length;
+    dernierBati = batiGeoJSON(data);
+    dernierBatiData = data;
+    if (etat.get("bati")!.actif && mode3d && batiRendu !== "extrude") void chargerBatiLidar();
+    (map.getSource("bati") as maplibregl.GeoJSONSource).setData(dernierBati);
+    coucheContours3D.setBatiments(
+      data.buildings.map((b) => ({ ring: b.polygon.map((p) => [p.lon, p.lat] as [number, number]), h: b.heightM ?? DEFAULT_HEIGHT_M })),
+      ctx.lat,
+      ctx.lon,
+    );
+    if (profil) void tracerCoupe();
+    const sb: ShadowBuilding[] = data.buildings.map((b) => ({ ring: b.polygon.map((p) => [p.lon, p.lat] as [number, number]), heightM: b.heightM }));
+    worker.postMessage({ kind: "buildings", buildings: sb, lat0: ctx.lat, lon0: ctx.lon } satisfies ShadowRequest);
+    workerCumul.postMessage({ kind: "buildings", buildings: sb, lat0: ctx.lat, lon0: ctx.lon } satisfies ShadowRequest);
+    batimentsEnvoyes = true;
+    demanderOmbres();
+    demanderCumul();
+    majPanneauMaquette();
+  }
+  /** Un bâtiment est sous la maquette si son centre (moyenne des sommets) est dans l'emprise. */
+  function sousMaquette(poly: { lat: number; lon: number }[], zone: { lat: number; lon: number }[]): boolean {
+    if (!poly.length) return false;
+    const c = poly.reduce((a, p) => ({ lat: a.lat + p.lat / poly.length, lon: a.lon + p.lon / poly.length }), { lat: 0, lon: 0 });
+    return pointInPolygon(c, zone);
+  }
   async function chargerCouche(id: string): Promise<void> {
     if (!site || charge.has(id)) return;
     const ctx = site;
@@ -3061,16 +3137,8 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         etatCouche(id, "Chargement…");
         const data = await fetchBuildingsWithHeight(ctx, r);
         if (site !== ctx) return;
-        dernierBati = batiGeoJSON(data);
-        dernierBatiData = data;
-        if (etat.get("bati")!.actif && mode3d && batiRendu !== "extrude") void chargerBatiLidar();
-        (map.getSource("bati") as maplibregl.GeoJSONSource).setData(dernierBati);
-        coucheContours3D.setBatiments(
-          data.buildings.map((b) => ({ ring: b.polygon.map((p) => [p.lon, p.lat] as [number, number]), h: b.heightM ?? DEFAULT_HEIGHT_M })),
-          ctx.lat,
-          ctx.lon,
-        );
-        if (profil) void tracerCoupe();
+        batiComplet = { data, ctx };
+        publierBati();
         const connues = data.buildings.filter((b) => b.heightM !== null).length;
         q<HTMLElement>("[data-bati-source]").textContent =
           data.source === "indisponible"
@@ -3080,12 +3148,6 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
               } %`;
         etatCouche(id, "");
         if (data.source === "indisponible") charge.delete(id);
-        const sb: ShadowBuilding[] = data.buildings.map((b) => ({ ring: b.polygon.map((p) => [p.lon, p.lat] as [number, number]), heightM: b.heightM }));
-        worker.postMessage({ kind: "buildings", buildings: sb, lat0: ctx.lat, lon0: ctx.lon } satisfies ShadowRequest);
-        workerCumul.postMessage({ kind: "buildings", buildings: sb, lat0: ctx.lat, lon0: ctx.lon } satisfies ShadowRequest);
-        batimentsEnvoyes = true;
-        demanderOmbres();
-        demanderCumul();
       } else if (id === "ombres") {
         await chargerCouche("bati");
         demanderOmbres();

@@ -99,7 +99,7 @@ function perimetreBlock(r: ReglementaireResult): string {
             .map(
               (z) =>
                 `<tr><td><strong>${esc(z.libelle)}</strong>${z.typezone ? ` <span class="module-note">(${esc(z.typezone)})</span>` : ""}</td><td>${fr(z.pct)} %</td><td>${
-                  z.urlfic ? `<a href="${esc(z.urlfic)}" target="_blank" rel="noopener">Ouvrir ↗</a>` : `<span class="module-note">non publié</span>`
+                  (z.urlfic ?? r.planZonage?.reglement?.url) ? `<a href="${esc((z.urlfic ?? r.planZonage?.reglement?.url)!)}" target="_blank" rel="noopener">Ouvrir ↗</a>` : `<span class="module-note">non publié</span>`
                 }</td></tr>`,
             )
             .join("")}</tbody></table>${
@@ -118,6 +118,29 @@ function perimetreBlock(r: ReglementaireResult): string {
     Argiles : exposition au centre de chaque parcelle. Les servitudes et protections patrimoniales ci-dessous sont celles qui touchent le périmètre.</p>`;
 }
 
+/** Plan de zonage : planche unique, ou tableau d'assemblage et liste des planches ; carte du GPU. */
+function planZonageBlock(r: ReglementaireResult): string {
+  const p = r.planZonage;
+  if (!p) return "";
+  const lien = (url: string, texte: string) => `<a href="${esc(url)}" target="_blank" rel="noopener">${texte} ↗</a>`;
+  const liens: string[] = [];
+  if (p.planches.length === 1 && !p.assemblage) liens.push(lien(p.planches[0].url, "Plan de zonage"));
+  if (p.assemblage) liens.push(lien(p.assemblage.url, "Tableau d'assemblage des planches"));
+  liens.push(lien(p.carte, "Zonage sur la carte du Géoportail de l'Urbanisme"));
+  const liste =
+    p.planches.length > 1
+      ? `<details class="reg-planches"><summary>Les ${p.planches.length} planches du plan de zonage</summary>
+          <ul>${p.planches.map((x) => `<li>${lien(x.url, esc(x.titre))}</li>`).join("")}</ul></details>`
+      : "";
+  const aide =
+    p.planches.length > 1
+      ? `<p class="module-note">Le Géoportail de l'Urbanisme ne dit pas quelle planche couvre le site : repérez-la sur le tableau d'assemblage${p.assemblage ? "" : " (non publié ici)"} ou lisez le zonage sur la carte du Géoportail.</p>`
+      : p.planches.length === 0
+        ? `<p class="module-note">Plan de zonage non publié en PDF au Géoportail de l'Urbanisme : zonage lisible sur sa carte.</p>`
+        : "";
+  return `<p class="reg-liens">${liens.join(" · ")}</p>${liste}${aide}`;
+}
+
 export function renderReglementaire(el: HTMLElement, r: ReglementaireResult): void {
   const zonageBlock = r.isRnu
     ? `<p><strong>Règlement National d'Urbanisme (RNU)</strong> — cette commune n'a pas de PLU
@@ -129,7 +152,8 @@ export function renderReglementaire(el: HTMLElement, r: ReglementaireResult): vo
            r.documentUrl
              ? `<a href="${esc(r.documentUrl)}" target="_blank" rel="noopener">Ouvrir le règlement de la zone ↗</a>`
              : `Lien vers le règlement non publié pour cette zone — à vérifier en mairie.`
-         }</p>`
+         }</p>
+         ${planZonageBlock(r)}`
       : r.zonageFailed
         ? `<p class="error">Zonage indisponible : le Géoportail de l'Urbanisme (API Carto IGN) n'a
            pas répondu. Ce n'est pas une absence de PLU — réessayer plus tard.</p>`

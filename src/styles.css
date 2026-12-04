@@ -1085,3 +1085,10 @@ body[data-vue="atelier"] { overflow: hidden; }
 }
 .at-maq-reglages input[type="number"] { width: 5em; }
 .at-maq-rot input[type="range"] { flex: 1; min-width: 0; }
+/* Plan de zonage (module Réglementaire) */
+.reg-liens { margin-top: 4px; }
+.reg-planches { margin: 4px 0 6px; font-size: 13px; }
+.reg-planches summary { cursor: pointer; color: var(--ink-2); }
+.reg-planches ul { margin: 6px 0 0; padding-left: 1.1em; max-height: 220px; overflow: auto; columns: 2; column-gap: 1.5em; }
+.reg-planches li { break-inside: avoid; margin: 2px 0; }
+@media (max-width: 520px) { .reg-planches ul { columns: 1; } }

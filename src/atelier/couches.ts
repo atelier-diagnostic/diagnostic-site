@@ -351,6 +351,15 @@ export const COUCHES: CoucheDef[] = [
     note: "Calage par deux repères (un point de l'esquisse, puis sa position réelle, deux fois), ou par le fichier de géoréférencement livré avec l'image (.pgw, .jgw, .wld : Lambert-93, WGS84 ou Web Mercator). Similitude : position, échelle et rotation, sans déformation. L'image n'est envoyée nulle part.",
   },
   {
+    id: "maquette",
+    famille: "Projet",
+    titre: "Maquette 3D importée",
+    source: "Maquette de l'utilisateur (OBJ, GLB, glTF), gardée dans ce navigateur",
+    active: false,
+    opacite: 1,
+    note: "Posée au point d'insertion (centre de son emprise), à la rotation, à l'unité et à l'axe vertical indiqués ; sur le relief quand il est affiché. Une maquette exportée en coordonnées Lambert-93 se place seule. Matériaux du fichier pour le GLB et le glTF ; l'OBJ est rendu en teinte neutre (le .mtl n'est pas lu). Arêtes fines tracées comme sur le bâti. Le fichier n'est envoyé nulle part.",
+  },
+  {
     id: "perimetre-projet",
     famille: "Repères",
     titre: "Périmètre de projet",

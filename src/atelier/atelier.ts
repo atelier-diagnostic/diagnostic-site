@@ -43,6 +43,10 @@ import { creerCoucheCoupe3D } from "./coupe3d";
 import { creerCoucheCanopee3D } from "./canopee3d";
 import { creerCoucheBati3D, type BilanBati3D } from "./bati3d";
 import { creerCoucheContours3D } from "./contours3d";
+import {
+  axeProbable, creerCoucheMaquette3D, ecrireMaquette, effacerMaquette, formatDe, lireMaquette, lireMaquetteStockee,
+  placementLambert93, UNITES, uniteProbable, type MaquetteLue, type MaquetteStockee,
+} from "./maquette3d";
 import { chargerTransports, COULEURS_MODES, LIBELLES_MODES, type ModeTc } from "./transports";
 import {
   ancresDepuisWorld, ancresProvisoires, carteVersPixel, coins as coinsEsquisse, ecrireEsquisse, effacerEsquisse, EXT_WORLD,
@@ -280,6 +284,26 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
               </div>
               <label class="at-chip" data-esq-papier-ligne hidden title="Le blanc du papier devient transparent, les traits gardent leur couleur : un calque posé sur la carte"><input type="checkbox" data-esq-papier> Papier blanc transparent</label>
               <input type="file" data-esq-fichier hidden multiple accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp,.pgw,.pngw,.jgw,.jpgw,.jpegw,.wld,.wpw,.tfw">
+            </div>`
+        : c.id === "maquette"
+          ? `<div class="at-esq" data-maq>
+              <p class="at-esq-vide" data-maq-vide>Aucune maquette. OBJ, GLB ou glTF à données intégrées, exportés de SketchUp, Rhino, Revit, Archicad, Blender…</p>
+              <p class="at-esq-nom" data-maq-nom hidden></p>
+              <p class="at-note" data-maq-info hidden></p>
+              <div class="at-maq-reglages" data-maq-reglages hidden>
+                <label>Unité du fichier <select data-maq="unite">${UNITES.map((u) => `<option value="${u.m}">${u.libelle}</option>`).join("")}</select></label>
+                <label>Axe vertical <select data-maq="axe"><option value="y">Y (glTF, SketchUp, Blender)</option><option value="z">Z (Rhino, Revit, Archicad)</option></select></label>
+                <label class="at-maq-rot">Rotation <span><input type="range" min="-180" max="180" step="0.5" data-maq="rotation-curseur" aria-label="Rotation"><input type="number" step="0.5" data-maq="rotation" aria-label="Rotation en degrés"> °</span></label>
+                <label>Hauteur sur le sol <span><input type="number" step="0.1" data-maq="decalage" aria-label="Hauteur sur le sol en mètres"> m</span></label>
+                <label class="at-chip"><input type="checkbox" data-maq="neutre"> Teinte neutre</label>
+              </div>
+              <div class="at-esq-actions">
+                <button type="button" class="at-bouton" data-maq-action="importer">Importer une maquette…</button>
+                <button type="button" class="at-bouton" data-maq-action="placer" aria-pressed="false" hidden title="Cliquez sur la carte le point où poser le centre de la maquette">Placer</button>
+                <button type="button" class="at-bouton" data-maq-action="deplacer" aria-pressed="false" hidden title="Poignée ✥ sur la carte : faites-la glisser">Déplacer</button>
+                <button type="button" class="at-bouton" data-maq-action="retirer" hidden>Retirer</button>
+              </div>
+              <input type="file" data-maq-fichier hidden accept=".obj,.glb,.gltf">
             </div>`
         : c.id === "lst"
           ? `<label class="at-lst-scene"><span>Scène</span><select data-lst-scene disabled aria-label="Date de la scène Landsat"><option>à charger</option></select></label>
@@ -821,6 +845,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   const coucheCanopee3D = creerCoucheCanopee3D("canopee-3d");
   const coucheBati3D = creerCoucheBati3D("bati-lidar-3d");
   const coucheContours3D = creerCoucheContours3D("bati-contours-3d");
+  const coucheMaquette = creerCoucheMaquette3D("maquette");
   const coucheCourse = creerCoucheCourseSoleil("course-3d");
   coucheCourse.setPlan(true); // l'atelier s'ouvre en 2D
   const coucheCoupe3D = creerCoucheCoupe3D("coupe-3d");
@@ -837,6 +862,9 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       // Arêtes gris clair des extrusions (3D), dessinées juste après elles.
       map.addLayer(coucheContours3D, "arbres-3d");
       map.setLayoutProperty("bati-contours-3d", "visibility", "none");
+      // Maquette du projet : opaque, avec le bâti, avant les arbres semi-transparents.
+      map.addLayer(coucheMaquette, "arbres-3d");
+      map.setLayoutProperty("maquette", "visibility", "none");
       map.addLayer(coucheCourse, "carroyage");
       map.setLayoutProperty("course-3d", "visibility", "none");
       map.addLayer(coucheCoupe3D, "carroyage");
@@ -859,9 +887,9 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     perte.hidden = false;
   });
   map.on("webglcontextrestored", () => {
-    for (const [id, c] of [["arbres-3d", coucheArbres], ["canopee-3d", coucheCanopee3D], ["bati-lidar-3d", coucheBati3D], ["course-3d", coucheCourse], ["coupe-3d", coucheCoupe3D]] as const) {
+    for (const [id, c] of [["arbres-3d", coucheArbres], ["canopee-3d", coucheCanopee3D], ["bati-lidar-3d", coucheBati3D], ["maquette", coucheMaquette], ["course-3d", coucheCourse], ["coupe-3d", coucheCoupe3D]] as const) {
       if (map.getLayer(id)) map.removeLayer(id);
-      const avant = id === "bati-lidar-3d" && map.getLayer("arbres-3d") ? "arbres-3d" : map.getLayer("carroyage") ? "carroyage" : undefined;
+      const avant = (id === "bati-lidar-3d" || id === "maquette") && map.getLayer("arbres-3d") ? "arbres-3d" : map.getLayer("carroyage") ? "carroyage" : undefined;
       map.addLayer(c, avant);
     }
     majCoupe3D(true);
@@ -941,6 +969,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       if (lid === "canopee-3d") coucheCanopee3D.setOpacite(e.opacite);
       if (lid === "bati-lidar-3d") coucheBati3D.setOpacite(e.opacite);
       if (lid === "bati-contours-3d") coucheContours3D.setOpacite(e.opacite);
+      if (lid === "maquette") coucheMaquette.setOpacite(e.opacite);
       if (lid === "course-3d") coucheCourse.setOpacite(e.opacite);
       if (lid === "arbres") map.setPaintProperty(lid, "circle-stroke-opacity", e.opacite);
       if (lid === "courbes-cotes") map.setPaintProperty(lid, "text-opacity", e.opacite);
@@ -1593,6 +1622,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       coucheCanopee3D.setSol(null);
       coucheBati3D.setSol(null);
       coucheContours3D.setSol(null);
+      coucheMaquette.setSol(null);
       coucheCourse.setAltitude(0);
       return;
     }
@@ -1608,6 +1638,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       coucheCanopee3D.setSol(alt);
       coucheBati3D.setSol(alt);
       coucheContours3D.setSol(alt);
+      coucheMaquette.setSol(alt);
       coucheCourse.setAltitude(alt(site.lon, site.lat) ?? 0);
     }, 300);
   }
@@ -1767,7 +1798,8 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
 
   function commencerCoupe(): void {
     fermerCoupe();
-    if (calageEnCours()) finirCalage(true);
+    if (placementMaquette) finirPlacementMaquette();
+    if (etape !== "aucun") finirCalage(true);
     trace = "A";
     coupeBtn.setAttribute("aria-pressed", "true");
     coupeAide.hidden = false;
@@ -1825,12 +1857,14 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && trace !== "aucun") fermerCoupe();
-    if (ev.key === "Escape" && calageEnCours()) finirCalage(true);
+    if (ev.key === "Escape" && placementMaquette) finirPlacementMaquette();
+    else if (ev.key === "Escape" && calageEnCours()) finirCalage(true);
   });
   map.on("click", (ev) => {
     if (calageEnCours()) {
       evtCoupe = ev.originalEvent; // pas de fiche d'information pour ce clic
-      clicCalage(ev.lngLat.lng, ev.lngLat.lat);
+      if (placementMaquette) clicPlacementMaquette(ev.lngLat.lng, ev.lngLat.lat);
+      else clicCalage(ev.lngLat.lng, ev.lngLat.lat);
       return;
     }
     if (choixParcelles && trace === "aucun") {
@@ -2301,6 +2335,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       coucheArbres.setSoleil(null);
       coucheCanopee3D.setSoleil(null);
       coucheBati3D.setSoleil(null);
+      coucheMaquette.setSoleil(null);
       return;
     }
     const neutre = coloration === "neutre";
@@ -2310,6 +2345,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       coucheArbres.setSoleil({ azimut: sun.azimuthDeg, hauteur: 0, couleur: 0x8a93b8, intensite: 0 });
       coucheCanopee3D.setSoleil({ azimut: sun.azimuthDeg, hauteur: 0, couleur: 0x8a93b8, intensite: 0 });
       coucheBati3D.setSoleil({ azimut: sun.azimuthDeg, hauteur: 0, couleur: 0x8a93b8, intensite: 0 });
+      coucheMaquette.setSoleil({ azimut: sun.azimuthDeg, hauteur: 0, couleur: 0x8a93b8, intensite: 0 });
       return;
     }
     const t = Math.min(1, el / 45); // 0 : soleil rasant, 1 : soleil haut
@@ -2327,6 +2363,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     coucheArbres.setSoleil({ azimut: sun.azimuthDeg, hauteur: el, couleur: hex, intensite: t });
     coucheCanopee3D.setSoleil({ azimut: sun.azimuthDeg, hauteur: el, couleur: hex, intensite: t });
     coucheBati3D.setSoleil({ azimut: sun.azimuthDeg, hauteur: el, couleur: hex, intensite: t });
+    coucheMaquette.setSoleil({ azimut: sun.azimuthDeg, hauteur: el, couleur: hex, intensite: t });
   }
 
   function demanderOmbres(): void {
@@ -2452,8 +2489,9 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   const esqFichier = q<HTMLInputElement>("[data-esq-fichier]");
   const esqPapier = q<HTMLInputElement>("[data-esq-papier]");
   const btnEsq = (a: string) => q<HTMLButtonElement>(`[data-esq-action="${a}"]`);
+  /** Un clic sur la carte est attendu par l'esquisse ou la maquette (pas de fiche d'information). */
   function calageEnCours(): boolean {
-    return etape !== "aucun";
+    return etape !== "aucun" || placementMaquette;
   }
   const frEsq = (v: number, d = 1) => v.toLocaleString("fr-FR", { maximumFractionDigits: d });
 
@@ -2605,6 +2643,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (!esquisse) return;
     if (trace !== "aucun" || profil || ptA) fermerCoupe();
     finirAjustement();
+    finirPlacementMaquette();
     basculerCouche("esquisse", true);
     ancresAvantCalage = esquisse.ancres.map((a) => ({ ...a })) as [Ancre, Ancre];
     etape = "s1";
@@ -2760,6 +2799,247 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     majPanneauEsquisse();
     basculerCouche("esquisse", true);
     await afficherEsquisse();
+  });
+
+  // --- Maquette 3D importée (OBJ, GLB, glTF) ----------------------------------------------
+  let maquette: { stockee: MaquetteStockee; lue: MaquetteLue } | null = null;
+  let placementMaquette = false;
+  let poigneeMaquette: maplibregl.Marker | null = null;
+  const maqFichier = q<HTMLInputElement>("[data-maq-fichier]");
+  const btnMaq = (a: string) => q<HTMLButtonElement>(`[data-maq-action="${a}"]`);
+  const champMaq = <T extends HTMLElement>(n: string) => q<T>(`[data-maq="${n}"]`);
+
+  function majPanneauMaquette(): void {
+    const m = maquette;
+    q<HTMLElement>("[data-maq-vide]").hidden = !!m;
+    for (const sel of ["[data-maq-nom]", "[data-maq-info]", "[data-maq-reglages]"]) q<HTMLElement>(sel).hidden = !m;
+    for (const a of ["placer", "deplacer", "retirer"]) btnMaq(a).hidden = !m;
+    btnMaq("importer").textContent = m ? "Remplacer…" : "Importer une maquette…";
+    if (!m) return;
+    const r = m.stockee.reglages;
+    const d = coucheMaquette.dimensions();
+    q<HTMLElement>("[data-maq-nom]").textContent = `${m.stockee.nom} · ${m.stockee.format.toUpperCase()}`;
+    const fr0 = (v: number) => v.toLocaleString("fr-FR", { maximumFractionDigits: v < 10 ? 1 : 0 });
+    q<HTMLElement>("[data-maq-info]").textContent =
+      (d ? `${fr0(d.l)} × ${fr0(d.p)} m au sol, ${fr0(d.h)} m de haut · ` : "") +
+      `${m.lue.triangles.toLocaleString("fr-FR")} triangles` +
+      (m.stockee.georef ? " · placée d'après ses coordonnées Lambert-93" : "") +
+      (d && (Math.max(d.l, d.p) > 3000 || Math.max(d.l, d.p, d.h) < 1) ? " · dimensions inhabituelles : vérifiez l'unité" : "");
+    champMaq<HTMLSelectElement>("unite").value = String(r.unite);
+    champMaq<HTMLSelectElement>("axe").value = r.axe;
+    champMaq<HTMLInputElement>("rotation").value = String(Math.round(r.rotation * 10) / 10);
+    champMaq<HTMLInputElement>("rotation-curseur").value = String(r.rotation);
+    champMaq<HTMLInputElement>("decalage").value = String(r.decalage);
+    champMaq<HTMLInputElement>("neutre").checked = r.neutre;
+    // Teinte du fichier sans objet pour l'OBJ (le .mtl n'est pas lu).
+    champMaq<HTMLInputElement>("neutre").disabled = !m.lue.materiaux;
+  }
+  function majReglagesMaquette(sauver = true): void {
+    if (!maquette) return;
+    coucheMaquette.setReglages(maquette.stockee.reglages);
+    poigneeMaquette?.setLngLat([maquette.stockee.reglages.lon, maquette.stockee.reglages.lat]);
+    majPanneauMaquette();
+    if (sauver) void sauverMaquette();
+  }
+  async function sauverMaquette(): Promise<void> {
+    if (maquette && !(await ecrireMaquette(maquette.stockee)))
+      etatCouche("maquette", "Ce navigateur ne garde pas la maquette (navigation privée ou espace plein) : elle sera perdue au rechargement.");
+  }
+  function cadrerMaquette(): void {
+    if (!maquette) return;
+    const d = coucheMaquette.dimensions();
+    const r = maquette.stockee.reglages;
+    const rayon = Math.max(60, d ? Math.hypot(d.l, d.p) : 100);
+    const dLat = rayon / 111_320, dLon = dLat / Math.cos((r.lat * Math.PI) / 180);
+    map.fitBounds([[r.lon - dLon, r.lat - dLat], [r.lon + dLon, r.lat + dLat]], { padding: 40, duration: 600, pitch: map.getPitch(), bearing: map.getBearing() });
+  }
+
+  btnMaq("importer").addEventListener("click", () => maqFichier.click());
+  maqFichier.addEventListener("change", async () => {
+    const f = maqFichier.files?.[0];
+    maqFichier.value = "";
+    if (!f) return;
+    const format = formatDe(f.name);
+    if (!format) {
+      etatCouche(
+        "maquette",
+        /\.ifc$/i.test(f.name)
+          ? "L'IFC n'est pas encore lu : exportez la maquette en GLB ou en OBJ."
+          : /\.(skp|3dm|rvt|pln|dwg|fbx|dae|stl|3ds)$/i.test(f.name)
+            ? "Ce format n'est pas lu : exportez la maquette en GLB (de préférence) ou en OBJ."
+            : "Choisissez un fichier OBJ, GLB ou glTF.",
+      );
+      return;
+    }
+    etatCouche("maquette", "Lecture de la maquette…");
+    try {
+      const lue = await lireMaquette(f, format);
+      const axe = axeProbable(lue, format);
+      const unite = uniteProbable(lue, axe);
+      const centre = map.getCenter();
+      const pres = site ? { lon: site.lon, lat: site.lat } : { lon: centre.lng, lat: centre.lat };
+      const geo = placementLambert93(lue, axe, unite, pres);
+      const ancien = maquette?.stockee.reglages;
+      const stockee: MaquetteStockee = {
+        nom: f.name.replace(/\.[^.]+$/, ""),
+        format,
+        fichier: f,
+        georef: geo ? "Lambert-93" : undefined,
+        reglages: {
+          lon: geo?.lon ?? pres.lon,
+          lat: geo?.lat ?? pres.lat,
+          rotation: geo?.rotation ?? 0,
+          unite,
+          axe,
+          decalage: 0,
+          neutre: ancien?.neutre ?? !lue.materiaux,
+        },
+      };
+      if (!lue.materiaux) stockee.reglages.neutre = true;
+      finirDeplacementMaquette();
+      maquette = { stockee, lue };
+      coucheMaquette.setMaquette(lue, stockee.reglages);
+      basculerCouche("maquette", true);
+      majPanneauMaquette();
+      await sauverMaquette();
+      etatCouche(
+        "maquette",
+        (geo ? "Coordonnées Lambert-93 reconnues : maquette posée à sa place. " : "Maquette posée au centre du site : « Placer » pour choisir son point d'insertion. ") +
+          (lue.triangles > 1_500_000 ? "Maquette lourde : l'affichage peut ralentir. " : ""),
+      );
+      cadrerMaquette();
+    } catch (err) {
+      const msg = String((err as Error)?.message ?? err);
+      etatCouche(
+        "maquette",
+        /DRACO|meshopt|KHR_draco|EXT_meshopt/i.test(msg)
+          ? "GLB compressé (Draco ou meshopt) : exportez-le sans compression."
+          : format === "gltf"
+            ? "glTF illisible : s'il est accompagné d'un .bin ou d'images, exportez plutôt un GLB (fichier unique)."
+            : /Aucune surface/.test(msg)
+              ? "Aucune surface dans ce fichier."
+              : "Maquette illisible par le navigateur.",
+      );
+    }
+  });
+
+  // Placement au clic.
+  function clicPlacementMaquette(lon: number, lat: number): void {
+    if (maquette) {
+      maquette.stockee.reglages.lon = lon;
+      maquette.stockee.reglages.lat = lat;
+      maquette.stockee.georef = undefined;
+      majReglagesMaquette();
+    }
+    finirPlacementMaquette();
+  }
+  function finirPlacementMaquette(): void {
+    if (!placementMaquette) return;
+    placementMaquette = false;
+    map.getCanvas().style.cursor = "";
+    esqAide.hidden = true;
+    btnMaq("placer").setAttribute("aria-pressed", "false");
+  }
+  btnMaq("placer").addEventListener("click", () => {
+    if (placementMaquette) return finirPlacementMaquette();
+    if (!maquette) return;
+    if (trace !== "aucun" || profil || ptA) fermerCoupe();
+    if (etape !== "aucun") finirCalage(true);
+    finirDeplacementMaquette();
+    basculerCouche("maquette", true);
+    placementMaquette = true;
+    esqAide.hidden = false;
+    esqAideTexte.textContent = "Cliquez le point où poser le centre de la maquette";
+    map.getCanvas().style.cursor = "crosshair";
+    btnMaq("placer").setAttribute("aria-pressed", "true");
+  });
+
+  // Déplacement à la poignée.
+  function finirDeplacementMaquette(): void {
+    if (!poigneeMaquette) return;
+    poigneeMaquette.remove();
+    poigneeMaquette = null;
+    btnMaq("deplacer").setAttribute("aria-pressed", "false");
+  }
+  btnMaq("deplacer").addEventListener("click", () => {
+    if (poigneeMaquette) return finirDeplacementMaquette();
+    if (!maquette) return;
+    finirPlacementMaquette();
+    basculerCouche("maquette", true);
+    const el = document.createElement("div");
+    el.className = "at-esq-pt centre";
+    el.textContent = "✥";
+    const r = maquette.stockee.reglages;
+    poigneeMaquette = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([r.lon, r.lat]).addTo(map);
+    poigneeMaquette.on("drag", () => {
+      if (!maquette || !poigneeMaquette) return;
+      const { lng, lat } = poigneeMaquette.getLngLat();
+      maquette.stockee.reglages.lon = lng;
+      maquette.stockee.reglages.lat = lat;
+      maquette.stockee.georef = undefined;
+      coucheMaquette.setReglages(maquette.stockee.reglages);
+    });
+    poigneeMaquette.on("dragend", () => majReglagesMaquette());
+    btnMaq("deplacer").setAttribute("aria-pressed", "true");
+  });
+
+  // Réglages.
+  champMaq<HTMLSelectElement>("unite").addEventListener("change", (e) => {
+    if (!maquette) return;
+    maquette.stockee.reglages.unite = Number((e.target as HTMLSelectElement).value);
+    majReglagesMaquette();
+  });
+  champMaq<HTMLSelectElement>("axe").addEventListener("change", (e) => {
+    if (!maquette) return;
+    maquette.stockee.reglages.axe = (e.target as HTMLSelectElement).value as "y" | "z";
+    majReglagesMaquette();
+  });
+  const rotation = (v: number, sauver: boolean) => {
+    if (!maquette || !Number.isFinite(v)) return;
+    maquette.stockee.reglages.rotation = ((((v + 180) % 360) + 360) % 360) - 180;
+    maquette.stockee.georef = undefined;
+    majReglagesMaquette(sauver);
+  };
+  champMaq<HTMLInputElement>("rotation-curseur").addEventListener("input", (e) => rotation(Number((e.target as HTMLInputElement).value), false));
+  champMaq<HTMLInputElement>("rotation-curseur").addEventListener("change", (e) => rotation(Number((e.target as HTMLInputElement).value), true));
+  champMaq<HTMLInputElement>("rotation").addEventListener("change", (e) => rotation(Number((e.target as HTMLInputElement).value.replace(",", ".")), true));
+  champMaq<HTMLInputElement>("decalage").addEventListener("change", (e) => {
+    if (!maquette) return;
+    const v = Number((e.target as HTMLInputElement).value.replace(",", "."));
+    if (!Number.isFinite(v)) return;
+    maquette.stockee.reglages.decalage = v;
+    majReglagesMaquette();
+  });
+  champMaq<HTMLInputElement>("neutre").addEventListener("change", (e) => {
+    if (!maquette) return;
+    maquette.stockee.reglages.neutre = (e.target as HTMLInputElement).checked;
+    majReglagesMaquette();
+  });
+  btnMaq("retirer").addEventListener("click", async () => {
+    if (!maquette || !confirm(`Retirer la maquette « ${maquette.stockee.nom} » de l'atelier ? Votre fichier d'origine n'est pas touché.`)) return;
+    finirPlacementMaquette();
+    finirDeplacementMaquette();
+    maquette = null;
+    coucheMaquette.setMaquette(null, null);
+    await effacerMaquette();
+    majPanneauMaquette();
+    etatCouche("maquette", "");
+    basculerCouche("maquette", false);
+  });
+  // Maquette gardée d'une session à l'autre.
+  void lireMaquetteStockee().then(async (s) => {
+    if (!s || maquette) return;
+    try {
+      const lue = await lireMaquette(s.fichier, s.format);
+      await pret;
+      if (maquette) return;
+      maquette = { stockee: s, lue };
+      coucheMaquette.setMaquette(lue, s.reglages);
+      majPanneauMaquette();
+      basculerCouche("maquette", true);
+    } catch {
+      etatCouche("maquette", "La maquette gardée n'a pas pu être relue : importez-la de nouveau.");
+    }
   });
 
   // --- Données dépendant du site ---------------------------------------------------
@@ -3142,6 +3422,11 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           if (!esquisse) continue;
           it.titre = `Esquisse : ${esquisse.nom}`;
           it.source = esquisse.calage === "fichier" ? `Document du projet, géoréférencé (${esquisse.systeme ?? "fichier joint"})` : "Document du projet, calé à la main sur deux repères";
+        }
+        if (c.id === "maquette") {
+          if (!maquette) continue;
+          it.titre = `Maquette : ${maquette.stockee.nom}`;
+          it.source = maquette.stockee.georef ? "Maquette du projet, placée d'après ses coordonnées Lambert-93" : "Maquette du projet, placée à la main";
         }
         if (c.id === "cosia") it.titre = `CoSIA ${millesime}`;
         if (c.id === "carroyage") it.titre = `Carroyage Lambert-93, pas de ${pas} m`;

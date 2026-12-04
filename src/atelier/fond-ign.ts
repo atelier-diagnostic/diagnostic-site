@@ -41,6 +41,10 @@ export async function chargerStylePlanIgn(): Promise<{ source: Record<string, un
   for (const l of style.layers) {
     const theme = themeDe(l["source-layer"] ?? (l.type === "background" ? "fond_opaque" : ""));
     if (!theme) continue;
+    // Noms : sans les sections, numéros de parcelles et numéros d'adresse
+    // (couches « toponyme - parcellaire - … ») ; les numéros de parcelles
+    // s'affichent depuis la couche Cadastre (demande du 04/12/2026).
+    if (theme === "noms" && /parcellaire/i.test(l.id)) continue;
     const layer = { ...l, id: `ign-${l.id}`, source: l.type === "background" ? undefined : "plan_ign" } as CoucheIgn["layer"];
     if (l.type === "background") delete (layer as Record<string, unknown>).source;
     couches.push({ layer: { ...layer, layout: { ...((l.layout as object) ?? {}), visibility: "none" } }, theme });

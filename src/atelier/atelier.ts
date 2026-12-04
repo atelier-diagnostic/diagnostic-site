@@ -2153,7 +2153,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (map.getLayer("lst")) map.removeLayer("lst");
     if (map.getSource("lst")) map.removeSource("lst");
     map.addSource("lst", { type: "raster", tiles: [url], tileSize: 256, maxzoom: 14, attribution: "Landsat (USGS/NASA) · Microsoft Planetary Computer" });
-    map.addLayer({ id: "lst", type: "raster", source: "lst", paint: { "raster-opacity": etat.get("lst")!.opacite, "raster-resampling": "nearest", "raster-fade-duration": 0 } }, "cadastre-aplat");
+    map.addLayer({ id: "lst", type: "raster", source: "lst", paint: { "raster-opacity": etat.get("lst")!.opacite, "raster-fade-duration": 0 } }, "cadastre-aplat");
     appliquer("lst");
     lstInfo = { date: scene.date, plateforme: scene.plateforme, minC: a, maxC: b, moyenneC: st.moyenneC };
     const leg = q<HTMLElement>("[data-lst-legende]");
@@ -2450,7 +2450,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (src) src.updateImage({ url: toile.toDataURL(), coordinates: coords });
     else {
       map.addSource("ensoleillement", { type: "image", url: toile.toDataURL(), coordinates: coords });
-      map.addLayer({ id: "ensoleillement", type: "raster", source: "ensoleillement", paint: { "raster-opacity": etat.get("ensoleillement")!.opacite, "raster-resampling": "nearest", "raster-fade-duration": 0 } }, "cadastre");
+      map.addLayer({ id: "ensoleillement", type: "raster", source: "ensoleillement", paint: { "raster-opacity": etat.get("ensoleillement")!.opacite, "raster-fade-duration": 0 } }, "cadastre");
       appliquer("ensoleillement");
     }
     const jour = new Date(`${dateInput.value || today()}T12:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
@@ -3134,7 +3134,9 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         if (src) src.updateImage({ url, coordinates: coords });
         else {
           map.addSource("canopee", { type: "image", url, coordinates: coords });
-          map.addLayer({ id: "canopee", type: "raster", source: "canopee", paint: { "raster-opacity": etat.get("canopee")!.opacite, "raster-resampling": "nearest" } }, "arbres");
+          // Rééchantillonnage par défaut (linéaire) : en « nearest », MapLibre noircit
+          // toute la carte drapée quand le relief est actif (constaté le 04/12/2026).
+          map.addLayer({ id: "canopee", type: "raster", source: "canopee", paint: { "raster-opacity": etat.get("canopee")!.opacite } }, "arbres");
         }
         appliquer("canopee");
         const fr = (v: number) => v.toLocaleString("fr-FR", { maximumFractionDigits: 1 });

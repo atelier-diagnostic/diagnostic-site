@@ -417,9 +417,23 @@ export interface OptionsDessin {
   arriere?: Arriere | null;
 }
 
+/**
+ * Exagération « auto » : tirée du seul profil (longueur, dénivelé), jamais du
+ * cadre. Relief visé : environ un quart de la longueur ; valeur ronde, de ×1
+ * (vraies proportions) à ×10.
+ */
+export function exagAuto(longueur: number, amplitude: number): number {
+  const vise = (longueur * 0.25) / Math.max(1, amplitude);
+  const ronds = [1, 1.5, 2, 3, 4, 5, 7.5, 10];
+  let e = 1;
+  for (const r of ronds) if (r <= vise) e = r;
+  return e;
+}
+
 export function dessinerProfil(p: Profil, W: number, H: number, o: OptionsDessin, c: Couleurs): Dessin {
   const m = { g: 46, d: 14, h: 26, b: 24 };
-  const pw = W - m.g - m.d, ph = H - m.h - m.b;
+  let pw = W - m.g - m.d;
+  const ph = H - m.h - m.b;
   const ok = p.points.filter((q) => Number.isFinite(q.z));
   const zmin = p.bas.z;
   let zmax = p.haut.z;
@@ -428,11 +442,15 @@ export function dessinerProfil(p: Profil, W: number, H: number, o: OptionsDessin
   for (const b of o.arriere?.batiments ?? []) zmax = Math.max(zmax, b.pied + b.h);
   for (const t of o.arriere?.arbres ?? []) zmax = Math.max(zmax, t.pied + t.h);
   const amplitude = Math.max(1, zmax - zmin);
-  const mParPxH = p.longueur / pw;
-  // Le tout tient toujours dans le cadre : « auto » occupe ~85 % de la hauteur,
-  // et une exagération choisie est réduite (jusqu'à écraser, < ×1) si besoin.
-  const tient = (ph * 0.85 * mParPxH) / amplitude;
-  const exag = o.exag === "auto" ? tient : Math.min(o.exag, tient);
+  // Proportions fixes, indépendantes de la taille du cadre (retour du 04/12/2026) :
+  // l'exagération choisie (ou « auto », tirée du seul profil) est toujours tenue,
+  // et le dessin est mis à l'échelle d'un bloc pour tenir dans le cadre, centré
+  // en largeur quand la hauteur limite.
+  const exag = o.exag === "auto" ? exagAuto(p.longueur, amplitude) : o.exag;
+  const mParPxH = Math.max(p.longueur / pw, (amplitude * exag) / (ph * 0.85));
+  const pu = p.longueur / mParPxH;
+  m.g += (pw - pu) / 2;
+  pw = pu;
   const mParPxV = mParPxH / exag;
   const centre = (zmin + zmax) / 2;
   const z0 = centre - (ph / 2) * mParPxV, z1 = centre + (ph / 2) * mParPxV;
@@ -532,7 +550,7 @@ export function dessinerProfil(p: Profil, W: number, H: number, o: OptionsDessin
   if (loin(p.haut) && p.haut.z - Math.max(premier.z, dernier.z) > 0.2) pointCle(p.haut, `▲ ${fr(p.haut.z)} m`, true);
   if (loin(p.bas) && Math.min(premier.z, dernier.z) - p.bas.z > 0.2) pointCle(p.bas, `▼ ${fr(p.bas.z)} m`, false);
   parts.push(
-    `<text x="${m.g}" y="12" ${st({ fill: c.texte2, "font-size": "10px" })}>Échelle verticale ×${fr(exag, exag < 1 ? 2 : exag < 10 ? 1 : 0)}${exag < 0.995 ? " (écrasée pour tenir dans le cadre)" : o.exag !== "auto" && exag < o.exag ? " (réduite pour tenir dans le cadre)" : ""}</text>`,
+    `<text x="${m.g}" y="12" ${st({ fill: c.texte2, "font-size": "10px" })}>Échelle verticale ×${fr(exag, exag < 10 ? 1 : 0)}${exag === 1 ? " (vraies proportions)" : ""}</text>`,
   );
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="-apple-system, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif">${parts.join("")}</svg>`;
   return { svg, exag, xVersD: (x) => ((x - m.g) / pw) * p.longueur, dVersX: X, zVersY: Y, marges: m };

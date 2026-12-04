@@ -15,7 +15,7 @@ import {
 import { fetchPatrimoine, corrigerTexte, type Patrimoine } from "../../core/patrimoine";
 import type { SiteContext } from "../../core/types";
 import { pointInPolygon } from "../../core/geo";
-import { georisquesPprnCommune, georisquesPprnDetail, georisquesTriZonage, gpuFichier } from "../../api/endpoints";
+import { georisquesPprnCommune, georisquesPprnDetail, georisquesTriZonage, gpuCarte, gpuFichier, gpuFichiers } from "../../api/endpoints";
 import { geometrieApi, intersectionGeoJsonM2, centreDeGravite } from "../../core/perimetre";
 
 function sitePoint(ctx: SiteContext) {
@@ -39,6 +39,8 @@ export interface ZonageFeatureProps {
   urlfic?: string | null;
   /** Date de validité du document (AAAAMMJJ). */
   datvalid?: string | null;
+  /** Identifiant du document au GPU (pièces téléchargeables). */
+  gpu_doc_id?: string | null;
 }
 interface GpuFeatureCollection<P> {
   features: { properties: P; geometry?: { type: string; coordinates: unknown } }[];
@@ -122,6 +124,61 @@ async function fetchIsRnu(ctx: SiteContext): Promise<boolean | null> {
 function documentUrlFrom(zonage: ZonageFeatureProps | null): string | null {
   const u = zonage?.urlfic;
   return typeof u === "string" && /^https?:\/\//.test(u) ? u : null;
+}
+
+// --- Pièces graphiques du PLU (plan de zonage) ---------------------------------
+export interface PieceGpu {
+  titre: string;
+  url: string;
+}
+export interface PlanZonage {
+  /** Planches du règlement graphique, dans l'ordre du dossier. */
+  planches: PieceGpu[];
+  /** Tableau d'assemblage (index des planches), s'il est publié. */
+  assemblage: PieceGpu | null;
+  /** Règlement écrit, quand la zone ne le donne pas (champ urlfic vide). */
+  reglement: PieceGpu | null;
+  /** Carte interactive du Géoportail de l'Urbanisme centrée sur le site. */
+  carte: string;
+}
+
+/**
+ * Pièces du document d'urbanisme publiées au GPU (API publique, CORS ouvert).
+ * Les noms suivent le standard CNIG : <id>_reglement_graphique_<n>_<date>.pdf.
+ * Le GPU ne dit pas quelle planche couvre le site : on donne le tableau
+ * d'assemblage quand il existe, toutes les planches, et la carte du GPU.
+ */
+async function fetchPlanZonage(ctx: SiteContext, zonage: ZonageFeatureProps | null): Promise<PlanZonage | null> {
+  const carte = gpuCarte(ctx.lat, ctx.lon);
+  const id = zonage?.gpu_doc_id;
+  if (!id) return zonage ? { planches: [], assemblage: null, reglement: null, carte } : null;
+  try {
+    const fichiers = await fetchJson<{ name: string; title?: string | null; path?: string | null }[]>(gpuFichiers(id), {
+      cacheKey: "gpu:fichiers",
+      ttlMs: 30 * 24 * 60 * 60 * 1000,
+      timeoutMs: 15_000,
+      retries: 1,
+    });
+    const piece = (f: { name: string; title?: string | null }) => ({ titre: corrigerTexte(f.title || f.name), url: gpuFichier(id, f.name) });
+    const graphiques = fichiers.filter(
+      (f) =>
+        /_reglement_graphique_/i.test(f.name) ||
+        (/\.pdf$/i.test(f.name) && !/rapport|annexe|padd|oap|proc[ée]dure/i.test(`${f.path ?? ""} ${f.name}`) && /plan de zonage|r[èe]glement graphique|planche|document graphique/i.test(f.title ?? "")),
+    );
+    const num = (n: string) => Number(/_reglement_graphique_(\d+)/i.exec(n)?.[1] ?? 1e6);
+    graphiques.sort((a, b) => num(a.name) - num(b.name));
+    const estAssemblage = (f: { name: string; title?: string | null }) => /assemblage|tableau d.?assemblage|\bindex\b|carte d.?ensemble/i.test(f.title ?? "");
+    const assemblage = graphiques.find(estAssemblage) ?? null;
+    const ecrit = fichiers.find((f) => /_reglement_\d{8}/i.test(f.name) && !/graphique/i.test(f.name)) ?? null;
+    return {
+      planches: graphiques.filter((f) => f !== assemblage).map(piece),
+      assemblage: assemblage ? piece(assemblage) : null,
+      reglement: ecrit ? piece(ecrit) : null,
+      carte,
+    };
+  } catch {
+    return { planches: [], assemblage: null, reglement: null, carte };
+  }
 }
 
 // --- Servitudes d'utilité publique -------------------------------------------
@@ -483,6 +540,8 @@ export interface ReglementaireRaw {
   /** Servitudes lues sur le périmètre de projet (et non au point). */
   surPerimetre: boolean;
   inondation: InondationRaw;
+  /** Plan de zonage (règlement graphique) et carte du GPU ; null sans PLU au site. */
+  planZonage: PlanZonage | null;
 }
 
 export async function fetchReglementaire(ctx: SiteContext): Promise<ReglementaireRaw> {
@@ -505,9 +564,9 @@ export async function fetchReglementaire(ctx: SiteContext): Promise<Reglementair
   const partialFailure =
     zonageFailed || rga === null || risquesSynthese === null || catnat === null || sup === null;
 
-  const inondation = await fetchInondation(ctx, sup);
+  const [inondation, planZonage] = await Promise.all([fetchInondation(ctx, sup), fetchPlanZonage(ctx, zonage)]);
   return {
-    zonage, zonageFailed, isRnu, documentUrl, sup, rga, risquesSynthese, catnat, patrimoine, partialFailure,
-    zonagesPerimetre, rgaParcelles, surPerimetre: !!ctx.perimetre, inondation,
+    zonage, zonageFailed, isRnu, documentUrl: documentUrl ?? planZonage?.reglement?.url ?? null, sup, rga, risquesSynthese, catnat, patrimoine, partialFailure,
+    zonagesPerimetre, rgaParcelles, surPerimetre: !!ctx.perimetre, inondation, planZonage,
   };
 }

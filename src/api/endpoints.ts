@@ -223,6 +223,16 @@ export function georisquesTriZonage(lat: number, lon: number): string {
   return `${GEORISQUES_BASE}/tri_zonage?latlon=${lon},${lat}`;
 }
 /** Pièce d'un document du Géoportail de l'Urbanisme (acte d'une servitude, règlement…). */
+/** Liste des pièces d'un document d'urbanisme publié au GPU (nom, titre, rubrique). */
+export function gpuFichiers(gpuDocId: string): string {
+  return `https://www.geoportail-urbanisme.gouv.fr/api/document/${encodeURIComponent(gpuDocId)}/files`;
+}
+
+/** Carte du Géoportail de l'Urbanisme centrée sur un point. */
+export function gpuCarte(lat: number, lon: number, zoom = 17): string {
+  return `https://www.geoportail-urbanisme.gouv.fr/map/#tile=1&lon=${lon.toFixed(5)}&lat=${lat.toFixed(5)}&zoom=${zoom}`;
+}
+
 export function gpuFichier(gpuDocId: string, fichier: string): string {
   return `https://www.geoportail-urbanisme.gouv.fr/api/document/${encodeURIComponent(gpuDocId)}/files/${encodeURIComponent(fichier)}`;
 }

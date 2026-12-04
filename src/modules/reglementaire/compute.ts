@@ -22,6 +22,7 @@ export interface ReglementaireResult {
   zonageFailed: boolean;
   isRnu: boolean | null;
   documentUrl: string | null;
+  planZonage: ReglementaireRaw["planZonage"];
   /** null = source indisponible (≠ aucune servitude). */
   supCount: number | null;
   supItems: SupItem[];
@@ -99,6 +100,7 @@ export function computeReglementaire(raw: ReglementaireRaw): ReglementaireResult
     zonageFailed: raw.zonageFailed,
     isRnu: raw.isRnu,
     documentUrl: raw.documentUrl,
+    planZonage: raw.planZonage,
     supCount: raw.sup?.length ?? null,
     supItems: raw.sup ?? [],
     rgaExposition: raw.rga?.exposition ?? null,

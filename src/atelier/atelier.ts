@@ -43,6 +43,10 @@ import { creerCoucheCoupe3D } from "./coupe3d";
 import { creerCoucheCanopee3D } from "./canopee3d";
 import { creerCoucheBati3D, type BilanBati3D } from "./bati3d";
 import { creerCoucheContours3D } from "./contours3d";
+import {
+  appliquerReleve, chargerCommerces, ecrireReleve, FAMILLE, FAMILLES_COMMERCE, lireReleve, STATUTS, versCsv,
+  type Commerce, type FamilleCommerce, type Releve, type StatutCommerce,
+} from "./commerces";
 import { pointInPolygon } from "../core/geo";
 import {
   axeProbable, creerCoucheMaquette3D, ecrireMaquette, effacerMaquette, formatDe, lireMaquette, lireMaquetteStockee,
@@ -285,6 +289,21 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
               </div>
               <label class="at-chip" data-esq-papier-ligne hidden title="Le blanc du papier devient transparent, les traits gardent leur couleur : un calque posé sur la carte"><input type="checkbox" data-esq-papier> Papier blanc transparent</label>
               <input type="file" data-esq-fichier hidden multiple accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp,.pgw,.pngw,.jgw,.jpgw,.jpegw,.wld,.wpw,.tfw">
+            </div>`
+        : c.id === "commerces"
+          ? `<div class="at-com" data-com>
+              <div class="segmented seg-sm" role="group" aria-label="Étiquettes des commerces">
+                <button type="button" data-com-etiq="noms" aria-pressed="true">Noms</button>
+                <button type="button" data-com-etiq="numeros" aria-pressed="false">Numéros</button>
+                <button type="button" data-com-etiq="aucune" aria-pressed="false">Sans étiquette</button>
+              </div>
+              <div data-com-stats></div>
+              <div class="at-esq-actions">
+                <button type="button" class="at-bouton" data-com-action="ajouter" aria-pressed="false" title="Cliquez ensuite sur la carte l'emplacement du commerce absent des bases">Ajouter un commerce</button>
+                <button type="button" class="at-bouton" data-com-action="csv">Exporter CSV</button>
+                <button type="button" class="at-bouton" data-com-action="geojson">GeoJSON</button>
+              </div>
+              <details class="at-com-liste" data-com-liste hidden><summary>Liste numérotée</summary><ol></ol></details>
             </div>`
         : c.id === "maquette"
           ? `<div class="at-esq" data-maq>
@@ -563,6 +582,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         "perimetre-projet": vecteur(),
         "perimetre-selection": vecteur(),
         tc: vecteur(),
+        commerces: vecteur(),
         carroyage: vecteur(),
         courbes: vecteur(),
         isochrones: vecteur(),
@@ -777,6 +797,39 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           paint: { "text-color": "#3a3a3c", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.2 },
         },
         {
+          id: "commerces-icones",
+          type: "symbol",
+          source: "commerces",
+          layout: {
+            visibility: "none",
+            "icon-image": ["get", "icone"],
+            "icon-size": ["interpolate", ["linear"], ["zoom"], 14, 0.5, 16, 0.7, 18, 1],
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true,
+            "symbol-sort-key": ["get", "num"],
+          },
+          paint: {},
+        },
+        {
+          id: "commerces-etiquettes",
+          type: "symbol",
+          source: "commerces",
+          minzoom: 15.5,
+          layout: {
+            visibility: "none",
+            "text-field": ["get", "nom"],
+            "text-font": ["Source Sans Pro Regular"],
+            "text-size": 10.5,
+            "text-variable-anchor": ["left", "right", "top", "bottom"],
+            "text-radial-offset": 1.1,
+            "text-justify": "auto",
+            "text-max-width": 9,
+            "text-allow-overlap": false,
+            "symbol-sort-key": ["get", "num"],
+          },
+          paint: { "text-color": "#1d1d1f", "text-halo-color": "rgba(255,255,255,0.92)", "text-halo-width": 1.4 },
+        },
+        {
           id: "courbes",
           type: "line",
           source: "courbes",
@@ -915,6 +968,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (id === "isochrones") return ["isochrones", "isochrones-ligne", "isochrones-cotes"];
     if (id === "equipements") return ["equipements"];
     if (id === "tc") return ["tc-lignes", "tc-refs", "tc-arrets", "tc-noms"];
+    if (id === "commerces") return ["commerces-icones", "commerces-etiquettes"];
     if (id === "patrimoine-mh") return ["patrimoine-abords", "patrimoine-mh", "patrimoine-noms"];
     if (id === "patrimoine-sites") return ["patrimoine-sites", "patrimoine-sites-ligne"];
     if (id === "patrimoine-spr") return ["patrimoine-spr", "patrimoine-spr-ligne"];
@@ -985,6 +1039,11 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       if (lid === "equipements") map.setPaintProperty(lid, "circle-stroke-opacity", e.opacite);
       if (lid === "tc-arrets") map.setPaintProperty(lid, "circle-stroke-opacity", e.opacite);
       if (lid === "tc-refs" || lid === "tc-noms") map.setPaintProperty(lid, "text-opacity", e.opacite);
+      if (lid === "commerces-icones") map.setPaintProperty(lid, "icon-opacity", e.opacite);
+      if (lid === "commerces-etiquettes") {
+        map.setPaintProperty(lid, "text-opacity", e.opacite);
+        if (e.actif && etiquettesCommerces === "aucune") map.setLayoutProperty(lid, "visibility", "none");
+      }
       if (lid === "cadastre-numeros") map.setPaintProperty(lid, "text-opacity", e.opacite);
     }
     if (id === "bati" && e.actif && mode3d && batiRendu !== "extrude") void chargerBatiLidar();
@@ -996,6 +1055,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (id === "isochrones" && e.actif) void dessinerIsochrones();
     if (id === "equipements" && e.actif) void dessinerEquipements();
     if (id === "tc" && e.actif) void dessinerTransports();
+    if (id === "commerces" && e.actif) void dessinerCommerces();
     if (id === "lst" && e.actif) void chargerLst();
     if (id === "esquisse") placerCoucheEsquisse();
     if (id.startsWith("patrimoine-") && e.actif) void dessinerPatrimoine();
@@ -1866,13 +1926,15 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && trace !== "aucun") fermerCoupe();
-    if (ev.key === "Escape" && placementMaquette) finirPlacementMaquette();
+    if (ev.key === "Escape" && ajoutCommerce) finirAjoutCommerce();
+    else if (ev.key === "Escape" && placementMaquette) finirPlacementMaquette();
     else if (ev.key === "Escape" && calageEnCours()) finirCalage(true);
   });
   map.on("click", (ev) => {
     if (calageEnCours()) {
       evtCoupe = ev.originalEvent; // pas de fiche d'information pour ce clic
-      if (placementMaquette) clicPlacementMaquette(ev.lngLat.lng, ev.lngLat.lat);
+      if (ajoutCommerce) clicAjoutCommerce(ev.lngLat.lng, ev.lngLat.lat);
+      else if (placementMaquette) clicPlacementMaquette(ev.lngLat.lng, ev.lngLat.lat);
       else clicCalage(ev.lngLat.lng, ev.lngLat.lat);
       return;
     }
@@ -2500,7 +2562,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   const btnEsq = (a: string) => q<HTMLButtonElement>(`[data-esq-action="${a}"]`);
   /** Un clic sur la carte est attendu par l'esquisse ou la maquette (pas de fiche d'information). */
   function calageEnCours(): boolean {
-    return etape !== "aucun" || placementMaquette;
+    return etape !== "aucun" || placementMaquette || ajoutCommerce;
   }
   const frEsq = (v: number, d = 1) => v.toLocaleString("fr-FR", { maximumFractionDigits: d });
 
@@ -3073,6 +3135,268 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     }
   });
 
+  // --- Commerces et services en rez-de-chaussée --------------------------------------------
+  let commercesPour: SiteContext | null = null;
+  /** Pré-inventaire du site (sources), sans le relevé. */
+  let commercesBase: Commerce[] = [];
+  /** Ce qui est affiché : pré-inventaire + ajouts, corrigés par le relevé, numérotés. */
+  let commercesAffiches: (Commerce & { statut: StatutCommerce; num: number; note?: string })[] = [];
+  let releve = lireReleve();
+  let etiquettesCommerces: "noms" | "numeros" | "aucune" = "noms";
+  try {
+    const v = localStorage.getItem("atelier:commerces-etiquettes");
+    if (v === "noms" || v === "numeros" || v === "aucune") etiquettesCommerces = v;
+  } catch {
+    /* rien */
+  }
+  let ajoutCommerce = false;
+  let popupCommerce: maplibregl.Popup | null = null;
+
+  /** Pictogrammes : pastille de la famille ; vacant en blanc cerclé de gris ; autre ou fermé en gris. */
+  function iconesCommerces(): void {
+    const px = 2, R = 13, T = (R + 3) * 2;
+    for (const f of FAMILLES_COMMERCE)
+      for (const v of ["a", "c", "v", "x"] as const) {
+        const nom = `com-${f.id}-${v}`;
+        if (map.hasImage(nom)) continue;
+        const cv = document.createElement("canvas");
+        cv.width = cv.height = T * px;
+        const g = cv.getContext("2d")!;
+        g.scale(px, px);
+        const c = T / 2;
+        g.beginPath();
+        g.arc(c, c, R, 0, Math.PI * 2);
+        g.fillStyle = v === "v" ? "#ffffff" : v === "x" ? "#8e8e93" : f.couleur;
+        g.fill();
+        g.lineWidth = v === "c" ? 2.6 : 1.6;
+        g.strokeStyle = v === "v" ? "#8e8e93" : "#ffffff";
+        if (v === "v") g.setLineDash([3, 2]);
+        g.stroke();
+        if (v === "c") {
+          g.setLineDash([]);
+          g.beginPath();
+          g.arc(c, c, R + 2, 0, Math.PI * 2);
+          g.lineWidth = 1;
+          g.strokeStyle = "#1d1d1f";
+          g.stroke();
+        }
+        g.font = `${v === "v" ? "bold 12px" : "13px"} -apple-system, "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillStyle = v === "v" ? "#8e8e93" : "#ffffff";
+        g.fillText(v === "v" ? "V" : f.picto, c, c + 0.5);
+        map.addImage(nom, g.getImageData(0, 0, cv.width, cv.height), { pixelRatio: px });
+      }
+  }
+
+  function variante(s: StatutCommerce): "a" | "c" | "v" | "x" {
+    return s === "confirme" ? "c" : s === "vacant" ? "v" : s === "autre" || s === "ferme" ? "x" : "a";
+  }
+
+  /** Recompose l'affichage (relevé appliqué, numéros par famille puis d'ouest en est). */
+  function majCommerces(): void {
+    const ordre = new Map(FAMILLES_COMMERCE.map((f, k) => [f.id, k]));
+    const tous = [...commercesBase, ...releve.ajouts.filter((a) => !site || dansRayon(a))].map((c) => ({ ...appliquerReleve(c, releve.releves[c.id]), note: releve.releves[c.id]?.note }));
+    tous.sort((a, b) => ordre.get(a.famille)! - ordre.get(b.famille)! || a.lon - b.lon);
+    commercesAffiches = tous.map((c, k) => ({ ...c, num: k + 1 }));
+    const src = map.getSource("commerces") as maplibregl.GeoJSONSource | undefined;
+    src?.setData({
+      type: "FeatureCollection",
+      features: commercesAffiches.map((c) => ({
+        type: "Feature",
+        properties: {
+          id: c.id,
+          num: c.num,
+          nom: etiquettesCommerces === "numeros" ? String(c.num) : c.nom || c.activite,
+          icone: `com-${c.famille}-${variante(c.statut)}`,
+        },
+        geometry: { type: "Point", coordinates: [c.lon, c.lat] },
+      })),
+    });
+    majPanneauCommerces();
+  }
+  function dansRayon(c: { lat: number; lon: number }): boolean {
+    if (!site) return true;
+    const k = Math.PI / 180;
+    const d = Math.hypot((c.lon - site.lon) * k * Math.cos(site.lat * k), (c.lat - site.lat) * k) * 6_371_000;
+    return d <= (site.radiusM ?? 300) * 1.05;
+  }
+
+  function majPanneauCommerces(): void {
+    const actifs = commercesAffiches.filter((c) => c.statut !== "vacant" && c.statut !== "ferme" && c.statut !== "autre");
+    const vacants = commercesAffiches.filter((c) => c.statut === "vacant").length;
+    const verifies = commercesAffiches.filter((c) => c.statut !== "averifier").length;
+    const lignes = FAMILLES_COMMERCE.map((f) => {
+      const n = actifs.filter((c) => c.famille === f.id).length;
+      if (!n) return "";
+      const pct = Math.round((n / Math.max(1, actifs.length)) * 100);
+      return `<tr><td><span class="at-com-pastille" style="background:${f.couleur}"></span>${esc(f.libelle)}</td><td>${n}</td><td>${pct} %</td></tr>`;
+    }).join("");
+    const st = q<HTMLElement>("[data-com-stats]");
+    st.innerHTML = commercesAffiches.length
+      ? `<table class="at-com-table"><tbody>${lignes}</tbody><tfoot><tr><td>Activités</td><td>${actifs.length}</td><td></td></tr>${
+          vacants ? `<tr><td>Locaux vacants</td><td>${vacants}</td><td>${Math.round((vacants / (actifs.length + vacants)) * 100)} %</td></tr>` : ""
+        }</tfoot></table>
+        <p class="at-note">Relevé : ${verifies} / ${commercesAffiches.length} points vérifiés sur le terrain${
+          verifies < commercesAffiches.length ? " ; la vacance n'est connue qu'après le relevé" : ""
+        }.</p>`
+      : "";
+    const liste = q<HTMLDetailsElement>("[data-com-liste]");
+    liste.hidden = !commercesAffiches.length;
+    liste.querySelector("ol")!.innerHTML = commercesAffiches
+      .map((c) => `<li value="${c.num}"><span class="at-com-pastille" style="background:${c.statut === "vacant" || c.statut === "ferme" ? "#9a9a9e" : FAMILLE[c.famille].couleur}"></span>${esc(c.nom || "Sans nom")} <span class="at-note">${esc(c.statut === "vacant" ? "vacant" : c.activite)}</span></li>`)
+      .join("");
+  }
+
+  async function dessinerCommerces(): Promise<void> {
+    if (!site || !etat.get("commerces")!.actif || commercesPour === site) return;
+    const ctx = site;
+    commercesPour = ctx;
+    await pret;
+    iconesCommerces();
+    etatCouche("commerces", "Lecture de Sirene et d'OpenStreetMap…");
+    try {
+      const inv = await chargerCommerces(ctx.lat, ctx.lon, ctx.radiusM ?? 300, (t) => site === ctx && etatCouche("commerces", t));
+      if (site !== ctx) return;
+      commercesBase = inv.commerces;
+      majCommerces();
+      const deux = inv.commerces.filter((c) => c.sources.length > 1).length;
+      etatCouche(
+        "commerces",
+        `${inv.commerces.length} points : ${deux} trouvés dans les deux sources, ${inv.commerces.filter((c) => c.sources[0] === "sirene" && c.sources.length === 1).length} dans Sirene seul, ${inv.commerces.filter((c) => c.sources[0] === "osm" && c.sources.length === 1).length} dans OpenStreetMap seul.` +
+          (inv.erreurs.length ? ` ${inv.erreurs.join(" et ")} n'a pas répondu : inventaire partiel.` : ""),
+      );
+    } catch {
+      commercesPour = null;
+      if (site === ctx) etatCouche("commerces", "Ni Sirene ni OpenStreetMap n'ont répondu. Réessayer en réactivant la couche.");
+    }
+  }
+
+  function enregistrerReleve(id: string, maj: Partial<Releve>): void {
+    const avant = releve.releves[id];
+    const actuel = commercesAffiches.find((x) => x.id === id)?.statut ?? "averifier";
+    releve.releves[id] = { ...avant, ...maj, statut: maj.statut ?? avant?.statut ?? actuel, date: new Date().toISOString().slice(0, 10) };
+    if (!ecrireReleve(releve)) etatCouche("commerces", "Ce navigateur ne garde pas le relevé (navigation privée ou espace plein) : exportez-le avant de fermer.");
+    majCommerces();
+  }
+
+  function ouvrirFicheCommerce(id: string, lngLat: maplibregl.LngLatLike): void {
+    const c = commercesAffiches.find((x) => x.id === id);
+    if (!c) return;
+    popupCommerce?.remove();
+    const sources = c.sources.map((s) => (s === "sirene" ? "Sirene" : s === "osm" ? "OpenStreetMap" : "relevé")).join(" + ");
+    const html = `<div class="at-com-fiche">
+      <input type="text" data-f="nom" value="${esc(c.nom)}" placeholder="Nom de l'enseigne" aria-label="Nom">
+      <p class="at-note">${esc(c.activite)}${c.adresse ? ` · ${esc(c.adresse)}` : ""}<br>${esc(sources)}${c.siret ? ` · <a href="https://annuaire-entreprises.data.gouv.fr/etablissement/${c.siret}" target="_blank" rel="noopener">fiche ↗</a>` : ""}${c.douteux ? "<br>Entrepreneur sans enseigne à son siège : activité peut-être à domicile." : ""}${c.membres ? `<br>${c.membres.map(esc).join("<br>")}` : ""}</p>
+      <select data-f="famille" aria-label="Famille">${FAMILLES_COMMERCE.map((f) => `<option value="${f.id}"${f.id === c.famille ? " selected" : ""}>${esc(f.libelle)}</option>`).join("")}</select>
+      <div class="at-com-statuts">${STATUTS.map((s) => `<button type="button" data-statut="${s.id}" aria-pressed="${s.id === c.statut}">${esc(s.libelle)}</button>`).join("")}</div>
+      <input type="text" data-f="note" value="${esc(c.note ?? "")}" placeholder="Note de terrain" aria-label="Note">
+      ${c.sources.includes("terrain") ? `<button type="button" class="at-bouton" data-supprimer>Supprimer cet ajout</button>` : ""}
+    </div>`;
+    popupCommerce = new maplibregl.Popup({ maxWidth: "280px", closeOnClick: true }).setLngLat(lngLat).setHTML(html).addTo(map);
+    const el = popupCommerce.getElement();
+    el.querySelectorAll<HTMLButtonElement>("[data-statut]").forEach((b) =>
+      b.addEventListener("click", () => {
+        enregistrerReleve(id, { statut: b.dataset.statut as StatutCommerce });
+        el.querySelectorAll("[data-statut]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      }),
+    );
+    el.querySelector<HTMLInputElement>('[data-f="nom"]')!.addEventListener("change", (e) => enregistrerReleve(id, { nom: (e.target as HTMLInputElement).value.trim() || undefined }));
+    el.querySelector<HTMLInputElement>('[data-f="note"]')!.addEventListener("change", (e) => enregistrerReleve(id, { note: (e.target as HTMLInputElement).value.trim() || undefined }));
+    el.querySelector<HTMLSelectElement>('[data-f="famille"]')!.addEventListener("change", (e) => enregistrerReleve(id, { famille: (e.target as HTMLSelectElement).value as FamilleCommerce }));
+    el.querySelector<HTMLButtonElement>("[data-supprimer]")?.addEventListener("click", () => {
+      releve.ajouts = releve.ajouts.filter((a) => a.id !== id);
+      delete releve.releves[id];
+      ecrireReleve(releve);
+      popupCommerce?.remove();
+      majCommerces();
+    });
+  }
+  map.on("click", "commerces-icones", (ev) => {
+    if (choixParcelles || calageEnCours() || trace !== "aucun" || ev.originalEvent === evtCoupe) return;
+    const id = ev.features?.[0]?.properties?.id as string | undefined;
+    if (!id) return;
+    evtCoupe = ev.originalEvent; // pas d'autre fiche pour ce clic
+    ouvrirFicheCommerce(id, ev.lngLat);
+  });
+  map.on("mouseenter", "commerces-icones", () => (map.getCanvas().style.cursor = "pointer"));
+  map.on("mouseleave", "commerces-icones", () => (map.getCanvas().style.cursor = calageEnCours() ? "crosshair" : ""));
+
+  // Ajout d'un commerce absent des bases.
+  function finirAjoutCommerce(): void {
+    if (!ajoutCommerce) return;
+    ajoutCommerce = false;
+    map.getCanvas().style.cursor = "";
+    esqAide.hidden = true;
+    q<HTMLButtonElement>('[data-com-action="ajouter"]').setAttribute("aria-pressed", "false");
+  }
+  function clicAjoutCommerce(lon: number, lat: number): void {
+    finirAjoutCommerce();
+    const c: Commerce = { id: `ajout:${Date.now().toString(36)}`, nom: "", famille: "services", activite: "Ajouté sur le terrain", adresse: "", lon, lat, sources: ["terrain"] };
+    releve.ajouts.push(c);
+    releve.releves[c.id] = { statut: "confirme", date: new Date().toISOString().slice(0, 10) };
+    ecrireReleve(releve);
+    majCommerces();
+    ouvrirFicheCommerce(c.id, [lon, lat]);
+  }
+  q<HTMLButtonElement>('[data-com-action="ajouter"]').addEventListener("click", () => {
+    if (ajoutCommerce) return finirAjoutCommerce();
+    if (etape !== "aucun") finirCalage(true);
+    finirPlacementMaquette();
+    basculerCouche("commerces", true);
+    ajoutCommerce = true;
+    esqAide.hidden = false;
+    esqAideTexte.textContent = "Cliquez l'emplacement du commerce à ajouter";
+    map.getCanvas().style.cursor = "crosshair";
+    q<HTMLButtonElement>('[data-com-action="ajouter"]').setAttribute("aria-pressed", "true");
+  });
+
+  // Étiquettes : noms, numéros (avec la liste numérotée) ou rien.
+  root.querySelectorAll<HTMLButtonElement>("[data-com-etiq]").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.comEtiq === etiquettesCommerces));
+    b.addEventListener("click", () => {
+      etiquettesCommerces = b.dataset.comEtiq as typeof etiquettesCommerces;
+      try {
+        localStorage.setItem("atelier:commerces-etiquettes", etiquettesCommerces);
+      } catch {
+        /* rien */
+      }
+      root.querySelectorAll("[data-com-etiq]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      // Numéros : plus petits, collés à la pastille, visibles plus tôt.
+      map.setLayoutProperty("commerces-etiquettes", "text-size", etiquettesCommerces === "numeros" ? 9.5 : 10.5);
+      map.setLayoutProperty("commerces-etiquettes", "text-radial-offset", etiquettesCommerces === "numeros" ? 0.9 : 1.1);
+      map.setLayerZoomRange("commerces-etiquettes", etiquettesCommerces === "numeros" ? 14.5 : 15.5, 24);
+      majCommerces();
+      appliquer("commerces");
+    });
+  });
+
+  // Exports du relevé.
+  const exportCommerces = (format: "csv" | "geojson") => {
+    if (!commercesAffiches.length) return;
+    const nom = `commerces-rdc-${today()}`;
+    if (format === "csv") telecharger(new Blob([versCsv(commercesAffiches)], { type: "text/csv;charset=utf-8" }), `${nom}.csv`);
+    else
+      telecharger(
+        new Blob(
+          [
+            JSON.stringify({
+              type: "FeatureCollection",
+              features: commercesAffiches.map((c) => ({
+                type: "Feature",
+                properties: { num: c.num, id: c.id, nom: c.nom, famille: FAMILLE[c.famille].libelle, activite: c.activite, adresse: c.adresse, statut: STATUTS.find((s) => s.id === c.statut)?.libelle, sources: c.sources.join("+"), siret: c.siret ?? null, note: c.note ?? null },
+                geometry: { type: "Point", coordinates: [c.lon, c.lat] },
+              })),
+            }),
+          ],
+          { type: "application/geo+json" },
+        ),
+        `${nom}.geojson`,
+      );
+  };
+  q<HTMLButtonElement>('[data-com-action="csv"]').addEventListener("click", () => exportCommerces("csv"));
+  q<HTMLButtonElement>('[data-com-action="geojson"]').addEventListener("click", () => exportCommerces("geojson"));
+
   // --- Données dépendant du site ---------------------------------------------------
   const charge = new Set<string>();
   function etatCouche(id: string, texte: string): void {
@@ -3353,6 +3677,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (etat.get("isochrones")!.actif) void dessinerIsochrones();
     if (etat.get("equipements")!.actif) void dessinerEquipements();
     if (etat.get("tc")!.actif) void dessinerTransports();
+    if (etat.get("commerces")!.actif) void dessinerCommerces();
     if (etat.get("lst")!.actif) void chargerLst();
     if (["patrimoine-mh", "patrimoine-sites", "patrimoine-spr"].some((c) => etat.get(c)!.actif)) void dessinerPatrimoine();
   }
@@ -3468,6 +3793,11 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
             { couleur: COULEUR_PARCELLES, libelle: "parcelles cadastrées" },
             { couleur: "#ffffff", libelle: "domaine public non cadastré" },
           ];
+        if (c.id === "commerces") {
+          const presentes = FAMILLES_COMMERCE.filter((f) => commercesAffiches.some((x) => x.famille === f.id && x.statut !== "vacant" && x.statut !== "ferme"));
+          it.pastilles = presentes.map((f) => ({ couleur: f.couleur, libelle: f.libelle.toLowerCase() }));
+          if (commercesAffiches.some((x) => x.statut === "vacant")) it.pastilles.push({ couleur: "#9a9a9e", libelle: "local vacant" });
+        }
         if (c.id === "tc") it.pastilles = tcModes.map((m) => ({ couleur: COULEURS_MODES[m], libelle: `${LIBELLES_MODES[m]} (lignes et arrêts)` }));
         if (c.id === "lst" && lstInfo) {
           const { minC, maxC } = lstInfo;

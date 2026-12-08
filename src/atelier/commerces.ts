@@ -1,0 +1,537 @@
+// Commerces et services en rez-de-chaussée dans le rayon d'analyse : un
+// pré-inventaire automatique, à confirmer par un relevé de terrain.
+//
+// Deux sources ouvertes, sans clé :
+//  - Sirene (API Recherche d'entreprises, recherche géographique) : exhaustif
+//    pour les établissements déclarés, avec leur activité (NAF) et leur enseigne ;
+//    bruité (sièges domiciliés, activités sans vitrine) ;
+//  - OpenStreetMap (Overpass) : les vitrines décrites depuis la rue, avec leur nom,
+//    et les locaux signalés vacants.
+// Les deux sont rapprochées (distance et nom) ; chaque point garde ses sources.
+// Le rez-de-chaussée n'est écrit dans aucune base : seules les activités qui
+// s'y tiennent d'ordinaire sont retenues, et le relevé tranche.
+
+import { fetchJson } from "../api/client";
+import { OVERPASS } from "../api/endpoints";
+
+export type FamilleCommerce =
+  | "alimentaire"
+  | "chr"
+  | "personne"
+  | "maison"
+  | "culture"
+  | "sante"
+  | "beaute"
+  | "services"
+  | "public"
+  | "auto";
+
+export const FAMILLES_COMMERCE: { id: FamilleCommerce; libelle: string; couleur: string; picto: string }[] = [
+  { id: "alimentaire", libelle: "Alimentaire, commerces de bouche", couleur: "#c0392b", picto: "🥖" },
+  { id: "chr", libelle: "Cafés, hôtels, restaurants", couleur: "#d9822b", picto: "🍽" },
+  { id: "personne", libelle: "Équipement de la personne", couleur: "#8e44ad", picto: "👗" },
+  { id: "maison", libelle: "Équipement de la maison", couleur: "#7a5c3e", picto: "🛋" },
+  { id: "culture", libelle: "Culture, loisirs, presse", couleur: "#2e86c1", picto: "📚" },
+  { id: "sante", libelle: "Santé", couleur: "#16a085", picto: "✚" },
+  { id: "beaute", libelle: "Beauté, bien-être", couleur: "#d35d8f", picto: "✂" },
+  { id: "services", libelle: "Services marchands", couleur: "#5d6d7e", picto: "🏦" },
+  { id: "public", libelle: "Services publics", couleur: "#1f3a93", picto: "🏛" },
+  { id: "auto", libelle: "Automobile, cycles", couleur: "#495057", picto: "🔧" },
+];
+export const FAMILLE: Record<FamilleCommerce, (typeof FAMILLES_COMMERCE)[number]> = Object.fromEntries(
+  FAMILLES_COMMERCE.map((f) => [f.id, f]),
+) as never;
+
+/** Statut issu du relevé de terrain ; « averifier » tant que personne n'est passé. */
+export type StatutCommerce = "averifier" | "confirme" | "vacant" | "autre" | "ferme";
+export const STATUTS: { id: StatutCommerce; libelle: string }[] = [
+  { id: "averifier", libelle: "À vérifier" },
+  { id: "confirme", libelle: "Confirmé" },
+  { id: "vacant", libelle: "Vacant" },
+  { id: "autre", libelle: "Autre activité" },
+  { id: "ferme", libelle: "Fermé, disparu" },
+];
+
+// --- Activités de rez-de-chaussée (NAF rév. 2) -----------------------------------------
+/** Code NAF → famille et libellé court. Seules ces activités sont demandées à Sirene. */
+export const NAF_RDC: Record<string, [FamilleCommerce, string]> = {
+  // Alimentaire
+  "10.13B": ["alimentaire", "Charcuterie"],
+  "10.71B": ["alimentaire", "Boulangerie (cuisson)"],
+  "10.71C": ["alimentaire", "Boulangerie-pâtisserie"],
+  "10.71D": ["alimentaire", "Pâtisserie"],
+  "47.11B": ["alimentaire", "Alimentation générale"],
+  "47.11C": ["alimentaire", "Supérette"],
+  "47.11D": ["alimentaire", "Supermarché"],
+  "47.11F": ["alimentaire", "Hypermarché"],
+  "47.21Z": ["alimentaire", "Fruits et légumes"],
+  "47.22Z": ["alimentaire", "Boucherie"],
+  "47.23Z": ["alimentaire", "Poissonnerie"],
+  "47.24Z": ["alimentaire", "Pain, pâtisserie, confiserie"],
+  "47.25Z": ["alimentaire", "Boissons, cave"],
+  "47.29Z": ["alimentaire", "Autre alimentaire"],
+  "56.21Z": ["alimentaire", "Traiteur"],
+  // Cafés, hôtels, restaurants
+  "55.10Z": ["chr", "Hôtel"],
+  "56.10A": ["chr", "Restaurant"],
+  "56.10B": ["chr", "Cafétéria"],
+  "56.10C": ["chr", "Restauration rapide"],
+  "56.30Z": ["chr", "Bar, café"],
+  // Équipement de la personne
+  "47.71Z": ["personne", "Habillement"],
+  "47.72A": ["personne", "Chaussures"],
+  "47.72B": ["personne", "Maroquinerie"],
+  "47.77Z": ["personne", "Horlogerie, bijouterie"],
+  // Équipement de la maison
+  "47.41Z": ["maison", "Informatique"],
+  "47.42Z": ["maison", "Téléphonie"],
+  "47.43Z": ["maison", "Audio, vidéo"],
+  "47.51Z": ["maison", "Textiles"],
+  "47.52A": ["maison", "Quincaillerie"],
+  "47.52B": ["maison", "Bricolage"],
+  "47.53Z": ["maison", "Tapis, revêtements"],
+  "47.54Z": ["maison", "Électroménager"],
+  "47.59A": ["maison", "Meubles"],
+  "47.59B": ["maison", "Équipement du foyer"],
+  "47.76Z": ["maison", "Fleurs, plantes, animalerie"],
+  "47.79Z": ["maison", "Occasion, brocante"],
+  // Culture, loisirs, presse
+  "47.26Z": ["culture", "Tabac"],
+  "47.61Z": ["culture", "Librairie"],
+  "47.62Z": ["culture", "Presse, papeterie"],
+  "47.63Z": ["culture", "Musique, vidéo"],
+  "47.64Z": ["culture", "Sport"],
+  "47.65Z": ["culture", "Jeux, jouets"],
+  "47.78B": ["culture", "Photo"],
+  "47.78C": ["culture", "Commerce spécialisé (art, cadeaux…)"],
+  "59.14Z": ["culture", "Cinéma"],
+  "93.13Z": ["culture", "Salle de sport"],
+  // Santé
+  "47.73Z": ["sante", "Pharmacie"],
+  "47.74Z": ["sante", "Articles médicaux, orthopédie"],
+  "47.78A": ["sante", "Optique"],
+  "75.00Z": ["sante", "Vétérinaire"],
+  "86.21Z": ["sante", "Médecin généraliste"],
+  "86.22B": ["sante", "Médecin spécialiste"],
+  "86.22C": ["sante", "Médecin spécialiste"],
+  "86.23Z": ["sante", "Dentiste"],
+  "86.90B": ["sante", "Laboratoire d'analyses"],
+  "86.90D": ["sante", "Infirmier"],
+  "86.90E": ["sante", "Kinésithérapeute, rééducation"],
+  "86.90F": ["sante", "Autre santé"],
+  // Beauté, bien-être
+  "47.75Z": ["beaute", "Parfumerie, cosmétiques"],
+  "96.02A": ["beaute", "Coiffure"],
+  "96.02B": ["beaute", "Institut de beauté"],
+  "96.04Z": ["beaute", "Bien-être"],
+  // Services marchands
+  "64.19Z": ["services", "Banque"],
+  "66.22Z": ["services", "Assurance"],
+  "68.31Z": ["services", "Agence immobilière"],
+  "79.11Z": ["services", "Agence de voyages"],
+  "74.20Z": ["services", "Photographe"],
+  "82.19Z": ["services", "Photocopie, reprographie"],
+  "85.53Z": ["services", "Auto-école"],
+  "95.12Z": ["services", "Réparation (communication)"],
+  "95.21Z": ["services", "Réparation (électronique)"],
+  "95.22Z": ["services", "Réparation (électroménager)"],
+  "95.23Z": ["services", "Cordonnerie"],
+  "95.25Z": ["services", "Réparation (horlogerie)"],
+  "95.29Z": ["services", "Réparation (autres)"],
+  "96.01B": ["services", "Pressing, blanchisserie"],
+  "96.03Z": ["services", "Pompes funèbres"],
+  "96.09Z": ["services", "Autre service à la personne"],
+  "77.21Z": ["services", "Location d'articles de loisirs"],
+  // Services publics
+  "53.10Z": ["public", "La Poste"],
+  "84.11Z": ["public", "Administration"],
+  "84.24Z": ["public", "Police"],
+  // Automobile, cycles
+  "45.11Z": ["auto", "Vente d'automobiles"],
+  "45.20A": ["auto", "Garage"],
+  "45.20B": ["auto", "Garage"],
+  "45.32Z": ["auto", "Pièces automobiles"],
+  "45.40Z": ["auto", "Motos"],
+  "47.30Z": ["auto", "Station-service"],
+};
+
+// --- OpenStreetMap ----------------------------------------------------------------------
+const OSM_AMENITY: Record<string, FamilleCommerce> = {
+  restaurant: "chr", cafe: "chr", bar: "chr", pub: "chr", fast_food: "chr", ice_cream: "chr", biergarten: "chr",
+  pharmacy: "sante", doctors: "sante", dentist: "sante", clinic: "sante", veterinary: "sante",
+  bank: "services", bureau_de_change: "services", driving_school: "services",
+  post_office: "public", townhall: "public", police: "public",
+  cinema: "culture", theatre: "culture", library: "culture",
+  fuel: "auto", car_wash: "auto",
+};
+const OSM_SHOP: [RegExp, FamilleCommerce][] = [
+  [/^(bakery|pastry|butcher|cheese|confectionery|convenience|deli|farm|greengrocer|seafood|supermarket|wine|alcohol|beverages|coffee|tea|chocolate|frozen_food|health_food|spices|organic|food|general|pasta)$/, "alimentaire"],
+  [/^(clothes|shoes|bag|jewelry|watches|leather|fashion_accessories|boutique|baby_goods|tailor)$/, "personne"],
+  [/^(furniture|interior_decoration|houseware|hardware|doityourself|electronics|computer|mobile_phone|appliance|kitchen|bed|curtain|carpet|lighting|florist|garden_centre|pet|second_hand|antiques|charity|frame|tiles|paint|bathroom_furnishing|hifi)$/, "maison"],
+  [/^(books|newsagent|stationery|tobacco|e-cigarette|toys|games|sports|outdoor|music|musical_instrument|video_games|photo|art|gift|craft|lottery|bicycle_rental)$/, "culture"],
+  [/^(optician|chemist|medical_supply|hearing_aids|herbalist|nutrition_supplements)$/, "sante"],
+  [/^(hairdresser|beauty|cosmetics|perfumery|massage|tattoo|hairdresser_supply|nails)$/, "beaute"],
+  [/^(dry_cleaning|laundry|travel_agency|estate_agent|copyshop|funeral_directors|shoe_repair|repair|locksmith|insurance|money_lender|pawnbroker|rental)$/, "services"],
+  [/^(car|car_repair|car_parts|motorcycle|bicycle|tyres)$/, "auto"],
+];
+function familleOsm(t: Record<string, string>): FamilleCommerce | null {
+  if (t.amenity && OSM_AMENITY[t.amenity]) return OSM_AMENITY[t.amenity];
+  if (t.tourism === "hotel" || t.tourism === "guest_house") return "chr";
+  if (t.healthcare) return "sante";
+  if (t.office && /^(estate_agent|insurance|travel_agent)$/.test(t.office)) return "services";
+  if (t.craft === "hairdresser" || t.craft === "beautician") return "beaute";
+  if (t.craft && /^(bakery|confectionery|caterer)$/.test(t.craft)) return "alimentaire";
+  const s = t.shop;
+  if (s) for (const [re, f] of OSM_SHOP) if (re.test(s)) return f;
+  return s ? "services" : null;
+}
+
+// --- Modèle -------------------------------------------------------------------------------
+export interface Commerce {
+  /** Identifiant stable : siret, osm:n123, ou ajout:… pour un ajout de terrain. */
+  id: string;
+  nom: string;
+  famille: FamilleCommerce;
+  activite: string;
+  adresse: string;
+  lon: number;
+  lat: number;
+  sources: ("sirene" | "osm" | "terrain")[];
+  siret?: string;
+  osm?: string;
+  /** Local signalé vacant dans OSM (shop=vacant, disused:shop). */
+  vacantOsm?: boolean;
+  /** Indices faibles (entrepreneur individuel sans enseigne à son siège : activité peut-être à domicile). */
+  douteux?: boolean;
+  /** Établissements regroupés en un point (cabinet, même adresse). */
+  membres?: string[];
+}
+
+interface EtabSirene {
+  siret: string;
+  activite_principale: string;
+  adresse: string;
+  latitude: string | null;
+  longitude: string | null;
+  liste_enseignes: string[] | null;
+  nom_commercial: string | null;
+  est_siege: boolean;
+  etat_administratif: string;
+}
+interface ResultatSirene {
+  nom_complet: string;
+  nature_juridique?: string;
+  matching_etablissements: EtabSirene[];
+}
+
+const ENDPOINT_SIRENE = "https://recherche-entreprises.api.gouv.fr/near_point";
+
+/** Établissements actifs des activités de rez-de-chaussée dans le rayon (pages de 25). */
+async function chargerSirene(lat: number, lon: number, rayonM: number, progres?: (p: string) => void): Promise<Commerce[]> {
+  const codes = Object.keys(NAF_RDC);
+  // Plusieurs requêtes de codes : l'adresse reste courte, la pagination aussi.
+  const lots: string[][] = [];
+  for (let i = 0; i < codes.length; i += 30) lots.push(codes.slice(i, i + 30));
+  const out = new Map<string, Commerce>();
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  let n = 0;
+  for (const lot of lots) {
+    for (let page = 1; page <= 40; page++) {
+      const url =
+        `${ENDPOINT_SIRENE}?lat=${lat.toFixed(6)}&long=${lon.toFixed(6)}&radius=${(rayonM / 1000).toFixed(3)}` +
+        `&activite_principale=${lot.join(",")}&etat_administratif=A&per_page=25&page=${page}&limite_matching_etablissements=100`;
+      const r = await fetchJson<{ results: ResultatSirene[]; total_pages: number }>(url, {
+        cacheKey: "sirene:near-v1",
+        ttlMs: 7 * 24 * 60 * 60 * 1000,
+        timeoutMs: 20_000,
+        retries: 2,
+      });
+      for (const ent of r.results ?? []) {
+        for (const e of ent.matching_etablissements ?? []) {
+          const naf = NAF_RDC[e.activite_principale];
+          if (!naf || e.etat_administratif !== "A" || !e.latitude || !e.longitude) continue;
+          const enseigne = e.liste_enseignes?.find(Boolean) ?? e.nom_commercial ?? null;
+          out.set(e.siret, {
+            id: e.siret,
+            siret: e.siret,
+            nom: titre(enseigne ?? ent.nom_complet),
+            famille: naf[0],
+            activite: naf[1],
+            adresse: titre(e.adresse.replace(/\s\d{5}\s.*$/, "")),
+            lat: Number(e.latitude),
+            lon: Number(e.longitude),
+            sources: ["sirene"],
+            // Entrepreneur individuel sans enseigne, à son siège : peut-être une
+            // activité exercée à domicile ou une simple domiciliation.
+            douteux: e.est_siege && !enseigne && (ent.nature_juridique ?? "").startsWith("1"),
+          });
+        }
+      }
+      n++;
+      progres?.(`Sirene : ${out.size} établissements…`);
+      if (page >= (r.total_pages ?? 1)) break;
+      await pause(160); // 7 requêtes par seconde au plus
+    }
+  }
+  void n;
+  return [...out.values()];
+}
+
+/** Vitrines OSM dans le rayon (commerces, restauration, santé, services, vacants). */
+async function chargerOsm(lat: number, lon: number, rayonM: number): Promise<Commerce[]> {
+  const a = `(around:${Math.round(rayonM)},${lat.toFixed(6)},${lon.toFixed(6)})`;
+  const q = `[out:json][timeout:60];
+(
+  nwr["shop"]${a};
+  nwr["disused:shop"]${a};
+  nwr["amenity"~"^(${Object.keys(OSM_AMENITY).join("|")})$"]${a};
+  nwr["healthcare"]${a};
+  nwr["office"~"^(estate_agent|insurance|travel_agent)$"]${a};
+  nwr["craft"~"^(hairdresser|beautician|bakery|confectionery|caterer)$"]${a};
+  nwr["tourism"~"^(hotel|guest_house)$"]${a};
+);
+out center tags;`;
+  const data = await fetchJson<{ elements: { type: string; id: number; lat?: number; lon?: number; center?: { lat: number; lon: number }; tags?: Record<string, string> }[] }>(
+    `${OVERPASS}?data=${encodeURIComponent(q)}`,
+    { cacheKey: "overpass:commerces-v1", ttlMs: 7 * 24 * 60 * 60 * 1000, timeoutMs: 75_000, retries: 2 },
+  );
+  const out: Commerce[] = [];
+  for (const el of data.elements) {
+    const t = el.tags ?? {};
+    const p = el.lat !== undefined ? { lat: el.lat, lon: el.lon! } : el.center;
+    if (!p) continue;
+    const vacant = t.shop === "vacant" || !!t["disused:shop"];
+    const famille = vacant ? (familleOsm({ shop: t["disused:shop"] ?? "" }) ?? "services") : familleOsm(t);
+    if (!famille) continue;
+    const id = `osm:${el.type[0]}${el.id}`;
+    const adresse = [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" ");
+    out.push({
+      id,
+      osm: id,
+      nom: t.name ?? t.brand ?? (vacant ? "Local vacant" : ""),
+      famille,
+      activite: libelleOsm(t),
+      adresse,
+      lat: p.lat,
+      lon: p.lon,
+      sources: ["osm"],
+      vacantOsm: vacant,
+    });
+  }
+  return out;
+}
+
+function libelleOsm(t: Record<string, string>): string {
+  const v = t.shop ?? t.amenity ?? t.healthcare ?? t.office ?? t.craft ?? t.tourism ?? "";
+  return v === "vacant" ? "Local vacant" : v.replace(/_/g, " ");
+}
+
+/** Majuscules de Sirene → casse de titre. */
+function titre(s: string): string {
+  if (s !== s.toUpperCase()) return s;
+  return s.toLowerCase().replace(/(^|[\s'’\-(])([a-zàâäçéèêëîïôöùûü])/g, (_m, a, b) => a + b.toUpperCase());
+}
+
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9 ]/g, " ")
+    .split(/\s+/)
+    .filter((m) => m.length > 2 && !/^(les|des|sas|sarl|eurl|chez|the)$/.test(m));
+
+/** Deux mots identiques à une lettre près (Saroche / Sarroche). */
+function proches(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 5) return false;
+  let i = 0, j = 0, ecarts = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) (i++, j++);
+    else {
+      if (++ecarts > 1) return false;
+      if (a.length > b.length) i++;
+      else if (b.length > a.length) j++;
+      else (i++, j++);
+    }
+  }
+  return ecarts + (a.length - i) + (b.length - j) <= 1;
+}
+
+function ressemblance(a: string, b: string): number {
+  const x = norm(a), y = norm(b);
+  if (!x.length || !y.length) return 0;
+  let c = 0;
+  for (const m of new Set(x)) if (y.some((n) => proches(m, n))) c++;
+  return c / Math.min(new Set(x).size, new Set(y).size);
+}
+
+/**
+ * Cabinets : plusieurs professionnels de santé (ou établissements d'une même
+ * activité) inscrits à la même adresse ne font qu'un point, qui les compte.
+ */
+function regrouper(liste: Commerce[]): Commerce[] {
+  const groupes = new Map<string, Commerce[]>();
+  const out: Commerce[] = [];
+  for (const c of liste) {
+    if (c.sources.length !== 1 || c.sources[0] !== "sirene") {
+      out.push(c);
+      continue;
+    }
+    const cle = `${c.lat.toFixed(5)},${c.lon.toFixed(5)}|${c.famille === "sante" ? "sante" : c.activite}`;
+    (groupes.get(cle) ?? groupes.set(cle, []).get(cle)!).push(c);
+  }
+  for (const g of groupes.values()) {
+    if (g.length === 1) {
+      out.push(g[0]);
+      continue;
+    }
+    const activites = [...new Set(g.map((c) => c.activite))];
+    out.push({
+      ...g[0],
+      nom: g[0].famille === "sante" ? `Cabinet (${g.length} professionnels)` : `${g[0].nom} et ${g.length - 1} autre${g.length > 2 ? "s" : ""}`,
+      activite: activites.join(", "),
+      douteux: g.every((c) => c.douteux),
+      membres: g.map((c) => `${c.nom} (${c.activite})`),
+    });
+  }
+  return out;
+}
+
+/** Points superposés (même adresse géocodée) : écartés en couronne de quelques mètres pour rester cliquables. */
+function ecarter(liste: Commerce[]): Commerce[] {
+  const piles = new Map<string, Commerce[]>();
+  for (const c of liste) {
+    const cle = `${c.lat.toFixed(5)},${c.lon.toFixed(5)}`;
+    (piles.get(cle) ?? piles.set(cle, []).get(cle)!).push(c);
+  }
+  for (const p of piles.values()) {
+    if (p.length < 2) continue;
+    const r = 3 + p.length * 0.8; // mètres
+    p.forEach((c, k) => {
+      const a = (2 * Math.PI * k) / p.length;
+      c.lat += (r * Math.cos(a)) / 111_320;
+      c.lon += (r * Math.sin(a)) / (111_320 * Math.cos((c.lat * Math.PI) / 180));
+    });
+  }
+  return liste;
+}
+
+function distanceM(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const k = Math.PI / 180;
+  const dx = (b.lon - a.lon) * k * Math.cos(((a.lat + b.lat) / 2) * k);
+  const dy = (b.lat - a.lat) * k;
+  return Math.hypot(dx, dy) * 6_371_000;
+}
+
+/**
+ * Rapprochement : une vitrine OSM et un établissement Sirene ne font qu'un si
+ * leurs noms se ressemblent à moins de 60 m, ou s'ils sont de la même famille
+ * à moins de 12 m. Le nom et la position d'OSM (la vitrine) priment ; Sirene
+ * apporte l'activité et le siret.
+ */
+export function fusionner(sirene: Commerce[], osm: Commerce[]): Commerce[] {
+  const restants = new Set(sirene);
+  const out: Commerce[] = [];
+  for (const o of osm) {
+    let meilleur: Commerce | null = null, score = 0;
+    for (const s of restants) {
+      const d = distanceM(o, s);
+      if (d > 60) continue;
+      const r = ressemblance(o.nom, s.nom);
+      const sc = r >= 0.5 ? 2 + r - d / 100 : s.famille === o.famille && d < 12 ? 1 - d / 100 : 0;
+      if (sc > score) (score = sc), (meilleur = s);
+    }
+    if (meilleur) {
+      restants.delete(meilleur);
+      out.push({
+        ...o,
+        nom: o.nom || meilleur.nom,
+        activite: meilleur.activite,
+        famille: o.vacantOsm ? o.famille : meilleur.famille,
+        adresse: o.adresse || meilleur.adresse,
+        siret: meilleur.siret,
+        sources: ["sirene", "osm"],
+        douteux: false,
+      });
+    } else out.push(o);
+  }
+  for (const s of restants) out.push(s);
+  return out;
+}
+
+export interface Inventaire {
+  commerces: Commerce[];
+  sirene: number | null;
+  osm: number | null;
+  erreurs: string[];
+}
+
+export async function chargerCommerces(lat: number, lon: number, rayonM: number, progres?: (p: string) => void): Promise<Inventaire> {
+  const erreurs: string[] = [];
+  const [s, o] = await Promise.all([
+    chargerSirene(lat, lon, rayonM, progres).catch(() => (erreurs.push("Sirene"), null)),
+    chargerOsm(lat, lon, rayonM).catch(() => (erreurs.push("OpenStreetMap"), null)),
+  ]);
+  if (!s && !o) throw new Error("Aucune source n'a répondu");
+  // Dans le cercle seulement (Sirene compte large).
+  const dedans = (c: Commerce) => distanceM({ lat, lon }, c) <= rayonM;
+  return { commerces: ecarter(regrouper(fusionner((s ?? []).filter(dedans), (o ?? []).filter(dedans)))), sirene: s?.length ?? null, osm: o?.length ?? null, erreurs };
+}
+
+// --- Relevé de terrain (gardé dans le navigateur) ---------------------------------------
+export interface Releve {
+  statut: StatutCommerce;
+  famille?: FamilleCommerce;
+  nom?: string;
+  note?: string;
+  date: string;
+}
+export interface DonneesReleve {
+  releves: Record<string, Releve>;
+  ajouts: Commerce[];
+}
+const CLE_RELEVE = "atelier:releve-commerces:v1";
+
+export function lireReleve(): DonneesReleve {
+  try {
+    const v = JSON.parse(localStorage.getItem(CLE_RELEVE) ?? "null");
+    if (v && typeof v === "object") return { releves: v.releves ?? {}, ajouts: v.ajouts ?? [] };
+  } catch {
+    /* rien */
+  }
+  return { releves: {}, ajouts: [] };
+}
+export function ecrireReleve(d: DonneesReleve): boolean {
+  try {
+    localStorage.setItem(CLE_RELEVE, JSON.stringify(d));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Commerce tel que le relevé le corrige. */
+export function appliquerReleve(c: Commerce, r?: Releve): Commerce & { statut: StatutCommerce } {
+  return {
+    ...c,
+    nom: r?.nom ?? c.nom,
+    famille: r?.famille ?? c.famille,
+    statut: r?.statut ?? (c.vacantOsm ? "vacant" : "averifier"),
+  };
+}
+
+export function versCsv(liste: (Commerce & { statut: StatutCommerce; note?: string })[]): string {
+  const cel = (v: unknown) => {
+    const s = String(v ?? "");
+    return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lignes = [["id", "nom", "famille", "activite", "adresse", "statut", "sources", "siret", "note", "longitude", "latitude"].join(";")];
+  for (const c of liste)
+    lignes.push(
+      [c.id, c.nom, FAMILLE[c.famille].libelle, c.activite, c.adresse, STATUTS.find((s) => s.id === c.statut)?.libelle, c.sources.join("+"), c.siret ?? "", c.note ?? "", c.lon.toFixed(6), c.lat.toFixed(6)]
+        .map(cel)
+        .join(";"),
+    );
+  return "﻿" + lignes.join("\n");
+}

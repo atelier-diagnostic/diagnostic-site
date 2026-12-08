@@ -3583,7 +3583,9 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     const btn = q<HTMLButtonElement>(".at-maquette-btn");
     btn.disabled = true;
     try {
-      if (!batiComplet || batiComplet.ctx !== ctx) await chargerCouche("bati");
+      // La maquette suit les calques de l'atelier : bâti et arbres seulement s'ils sont affichés.
+      const avecBati = etat.get("bati")!.actif;
+      if (avecBati && (!batiComplet || batiComplet.ctx !== ctx)) await chargerCouche("bati");
       const { ouvrirVueMaquette } = await import("./vue-maquette");
       await ouvrirVueMaquette({
         map,
@@ -3592,7 +3594,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         rayonM: ctx.radiusM ?? 300,
         label: ctx.label,
         source: sourceAlt,
-        batiments: (dernierBatiData?.buildings ?? []).map((b) => ({ ring: b.polygon.map((p) => [p.lon, p.lat] as [number, number]), h: b.heightM ?? DEFAULT_HEIGHT_M })),
+        batiments: (avecBati ? dernierBatiData?.buildings ?? [] : []).map((b) => ({ ring: b.polygon.map((p) => [p.lon, p.lat] as [number, number]), h: b.heightM ?? DEFAULT_HEIGHT_M })),
         arbres: etat.get("arbres")!.actif && derniersArbres ? derniersArbres.arbres : [],
         soleil: dernierSoleil,
       });

@@ -1115,6 +1115,8 @@ body[data-vue="atelier"] { overflow: hidden; }
 /* Vue maquette (atelier) */
 .vm { position: fixed; inset: 0; z-index: 1000; display: grid; grid-template-rows: auto 1fr; background: #e8e3d9; }
 .vm-barre { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; background: rgba(250, 248, 243, 0.92); border-bottom: 1px solid rgba(0, 0, 0, 0.08); color: #1d1d1f; font-size: 13px; }
+.vm-lumiere { display: inline-flex; align-items: center; gap: 6px; color: #55524c; }
+.vm-lumiere input { width: 110px; }
 .vm-barre strong { margin-right: auto; font-weight: 600; }
 .vm-scene { position: relative; min-height: 0; background-size: 512px 512px; }
 .vm-scene canvas { display: block; width: 100%; height: 100%; cursor: grab; }

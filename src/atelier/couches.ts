@@ -7,7 +7,7 @@
 
 import { IGN_WMTS, IGN_LAYERS } from "../api/endpoints";
 
-export type Famille = "Fond" | "Projet" | "LiDAR HD" | "Occupation du sol" | "Parcelles" | "Bâti" | "Végétation" | "Soleil" | "Chaleur" | "Urbanisme" | "Patrimoine" | "Mobilité" | "Risques · Nature" | "Repères";
+export type Famille = "Fond" | "Projet" | "LiDAR HD" | "Occupation du sol" | "Parcelles" | "Bâti" | "Végétation" | "Soleil" | "Chaleur" | "Urbanisme" | "Patrimoine" | "Mobilité" | "Commerces" | "Risques · Nature" | "Repères";
 
 export interface CoucheDef {
   id: string;
@@ -349,6 +349,15 @@ export const COUCHES: CoucheDef[] = [
     note: "Posée au point d'insertion (centre de son emprise), à la rotation, à l'unité et à l'axe vertical indiqués ; sur le relief quand il est affiché. Une maquette exportée en coordonnées Lambert-93 se place seule. Matériaux du fichier pour le GLB et le glTF ; l'OBJ est rendu en teinte neutre (le .mtl n'est pas lu). Arêtes fines tracées comme sur le bâti. Le fichier n'est envoyé nulle part.",
   },
   {
+    id: "commerces",
+    famille: "Commerces",
+    titre: "Commerces et services en rez-de-chaussée",
+    source: "Sirene (INSEE, API Recherche d'entreprises) × OpenStreetMap ; relevé de terrain",
+    active: false,
+    opacite: 1,
+    note: "Pré-inventaire dans le rayon d'analyse : établissements actifs dont l'activité se tient d'ordinaire en rez-de-chaussée (commerce de détail, restauration, santé de ville, services aux particuliers), rapprochés des vitrines d'OpenStreetMap. Le rez-de-chaussée n'est écrit dans aucune base : chaque point est « à vérifier » tant que le relevé de terrain ne l'a pas confirmé (ou déclaré vacant, autre activité, fermé). Relevé gardé dans ce navigateur, exportable.",
+  },
+  {
     id: "perimetre-projet",
     famille: "Repères",
     titre: "Périmètre de projet",
@@ -362,7 +371,7 @@ export const COUCHES: CoucheDef[] = [
   { id: "carroyage", famille: "Repères", titre: "Carroyage", source: "Lambert-93 (RGF93)", active: false, opacite: 0.45 },
 ];
 
-export const FAMILLES: Famille[] = ["Fond", "Projet", "LiDAR HD", "Occupation du sol", "Parcelles", "Bâti", "Végétation", "Soleil", "Chaleur", "Urbanisme", "Patrimoine", "Mobilité", "Risques · Nature", "Repères"];
+export const FAMILLES: Famille[] = ["Fond", "Projet", "LiDAR HD", "Occupation du sol", "Parcelles", "Bâti", "Végétation", "Soleil", "Chaleur", "Urbanisme", "Patrimoine", "Commerces", "Mobilité", "Risques · Nature", "Repères"];
 
 /** Classes de hauteur (m) : rampe séquentielle claire → foncée. */
 export const HAUTEURS = [

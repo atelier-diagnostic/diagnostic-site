@@ -240,6 +240,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
         <button type="button" data-exag="1" aria-pressed="true">Relief ×1</button>
         <button type="button" data-exag="2" aria-pressed="false">×2</button>
       </div>
+      <label class="vm-lumiere">Lumière <input type="range" min="0.6" max="2" step="0.05" value="1.1" data-vm="lumiere" /></label>
       <button type="button" class="at-bouton" data-vm="png">Exporter PNG</button>
       <button type="button" class="at-bouton" data-vm="fermer">Fermer</button>
     </div>
@@ -255,7 +256,14 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.toneMapping = THREE.LinearToneMapping;
+  const CLE_LUMIERE = "atelier:maquette-lumiere";
+  let lumiere = 1.1;
+  try {
+    const v = Number(localStorage.getItem(CLE_LUMIERE));
+    if (v >= 0.6 && v <= 2) lumiere = v;
+  } catch { /* stockage indisponible */ }
+  renderer.toneMappingExposure = lumiere;
   scene3.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   const demi = d.rayonM;
@@ -269,7 +277,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
   controles.target.set(0, 0, 0);
 
   // Lumières : ciel doux, soleil de l'atelier (ou d'après-midi), ombres douces.
-  scene.add(new THREE.HemisphereLight(0xfbf8f2, 0xb9b0a0, 1.1));
+  scene.add(new THREE.HemisphereLight(0xfbf8f2, 0xc9c0b0, 1.6));
   const soleil = new THREE.DirectionalLight(0xfff3e0, 1.6);
   const az = ((d.soleil && d.soleil.elevationDeg > 3 ? d.soleil.azimuthDeg : 215) * Math.PI) / 180;
   const el = ((d.soleil && d.soleil.elevationDeg > 3 ? Math.max(12, d.soleil.elevationDeg) : 38) * Math.PI) / 180;
@@ -319,7 +327,16 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
     const z0 = relief.min;
     const epaisseur = Math.max(demi * 0.06, (relief.max - relief.min) * exag * 0.25 + demi * 0.04);
     const bas = -epaisseur;
-    const top = new THREE.Mesh(dessus(forme, demi, relief, z0, exag), new THREE.MeshStandardMaterial({ map: texture, roughness: 0.95, metalness: 0 }));
+    const top = new THREE.Mesh(dessus(forme, demi, relief, z0, exag), new THREE.MeshStandardMaterial({
+        map: texture,
+        // Le plan garde ses couleurs même sous un soleil bas : une part propre, le reste éclairé (ombres).
+        emissiveMap: texture,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.55,
+        color: 0xbbbbbb,
+        roughness: 0.95,
+        metalness: 0,
+      }));
     top.receiveShadow = true;
     top.castShadow = true;
     groupe.add(top);
@@ -429,6 +446,13 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
         f(b.getAttribute(attr)!);
       }),
     );
+  const curseur = racine.querySelector<HTMLInputElement>('[data-vm="lumiere"]')!;
+  curseur.value = String(lumiere);
+  curseur.addEventListener("input", () => {
+    lumiere = Number(curseur.value);
+    renderer.toneMappingExposure = lumiere;
+    try { localStorage.setItem(CLE_LUMIERE, String(lumiere)); } catch { /* stockage indisponible */ }
+  });
   groupeBoutons("data-forme", (v) => ((forme = v as Forme), construire()));
   groupeBoutons("data-exag", (v) => ((exag = Number(v)), construire()));
   groupeBoutons("data-proj", (v) => {

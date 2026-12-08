@@ -1097,7 +1097,7 @@ body[data-vue="atelier"] { overflow: hidden; }
 .at-com { display: grid; gap: 8px; }
 .at-com-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .at-com-table td { padding: 2px 0; }
-.at-com-table td:nth-child(2), .at-com-table td:nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; padding-left: 8px; }
+.at-com-table td:nth-child(2), .at-com-table td:nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; padding-left: 8px; white-space: nowrap; }
 .at-com-table tfoot td { border-top: 1px solid var(--border); font-weight: 600; }
 .at-com-pastille { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
 .at-com-liste { font-size: 12px; }

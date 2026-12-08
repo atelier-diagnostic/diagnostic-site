@@ -62,8 +62,10 @@ export interface OptionsMiseEnPage {
 
 export interface IndexPlanche {
   titre: string;
-  groupes: { titre: string; couleur: string }[];
+  groupes: { titre: string; couleur: string; /** Pictogramme (PNG en data URL) devant l'en-tête. */ picto?: string }[];
   lignes: { num: number; nom: string; detail: string; couleur: string; groupe: number; lon: number; lat: number }[];
+  /** Synthèse par famille (tout le rayon), imprimée en tête de l'index. */
+  synthese?: { lignes: { libelle: string; n: number; pct: number; couleur: string }[]; pied: string[] };
 }
 
 /**
@@ -106,6 +108,37 @@ export function pageIndex(doc: jsPDF, g: ReturnType<typeof gabarit>, r: Reglages
     while (s.length > 3 && doc.getTextWidth(s) > w) s = s.slice(0, -2);
     return s === t ? t : s.trimEnd() + "…";
   };
+  // Synthèse par famille, en premier bloc.
+  if (idx.synthese?.lignes.length) {
+    const x = m;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8 * f);
+    doc.setTextColor(29, 29, 31);
+    doc.text("Synthèse par famille", x, y);
+    y += haut * 1.2;
+    doc.setFontSize(7.4 * f);
+    for (const l of idx.synthese.lignes) {
+      doc.setFillColor(...hex(l.couleur));
+      doc.circle(x + 1.4 * f, y - 1.05 * f, 1.15 * f, "F");
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(29, 29, 31);
+      doc.text(couper(l.libelle, colW - 27 * f), x + 4 * f, y);
+      doc.text(String(l.n), x + colW - 15 * f, y, { align: "right" });
+      doc.setTextColor(110, 110, 115);
+      doc.text(`${l.pct} %`, x + colW - 6.5 * f, y, { align: "right" });
+      y += haut;
+    }
+    doc.setDrawColor(200, 200, 204);
+    doc.setLineWidth(0.2 * f);
+    doc.line(x, y - haut * 0.6, x + colW - 6.5 * f, y - haut * 0.6);
+    doc.setFontSize(6.8 * f);
+    doc.setTextColor(80, 80, 85);
+    for (const t of idx.synthese.pied) {
+      doc.text(t, x, y + 0.6 * f);
+      y += haut * 0.95;
+    }
+    y += haut * 0.8;
+  }
   idx.groupes.forEach((gr, k) => {
     const lignes = dedans.filter((l) => l.groupe === k);
     if (!lignes.length) return;
@@ -114,8 +147,10 @@ export function pageIndex(doc: jsPDF, g: ReturnType<typeof gabarit>, r: Reglages
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8 * f);
     doc.setTextColor(...hex(gr.couleur));
-    doc.text(gr.titre, x, y);
-    y += haut * 1.15;
+    const tp = 4.2 * f; // pictogramme de la famille, devant l'en-tête
+    if (gr.picto) doc.addImage(gr.picto, "PNG", x - 0.3 * f, y - tp * 0.78, tp, tp);
+    doc.text(gr.titre, gr.picto ? x + tp + 0.8 * f : x, y);
+    y += haut * (gr.picto ? 1.35 : 1.15);
     doc.setFont("helvetica", "normal");
     for (const l of lignes) {
       if (y + haut > yMax) suivante();

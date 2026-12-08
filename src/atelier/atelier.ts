@@ -44,7 +44,7 @@ import { creerCoucheCanopee3D } from "./canopee3d";
 import { creerCoucheBati3D, type BilanBati3D } from "./bati3d";
 import { creerCoucheContours3D } from "./contours3d";
 import {
-  appliquerReleve, chargerCommerces, lineaireActif, ecrireReleve, FAMILLE, FAMILLES_COMMERCE, lireReleve, STATUTS, versCsv,
+  appliquerReleve, chargerCommerces, chargerParcelles, lineaireActif, ecrireReleve, FAMILLE, FAMILLES_COMMERCE, lireReleve, STATUTS, versCsv,
   type Commerce, type FamilleCommerce, type Releve, type StatutCommerce,
 } from "./commerces";
 import { pointInPolygon } from "../core/geo";
@@ -308,6 +308,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
               <div class="at-esq-actions">
                 <button type="button" class="at-bouton" data-com-action="ajouter" aria-pressed="false" title="Cliquez ensuite sur la carte l'emplacement du commerce absent des bases">Ajouter un commerce</button>
                 <button type="button" class="at-bouton" data-com-action="csv">Exporter CSV</button>
+                <button type="button" class="at-bouton" data-com-action="synthese" title="Tableau par famille : nombre, part, vacance (CSV pour Excel)">Synthèse CSV</button>
                 <button type="button" class="at-bouton" data-com-action="geojson">GeoJSON</button>
               </div>
               <details class="at-com-liste" data-com-liste hidden><summary>Liste numérotée</summary><ol></ol></details>
@@ -840,12 +841,24 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           layout: {
             visibility: "none",
             "icon-image": ["get", "icone"],
-            "icon-size": ["interpolate", ["linear"], ["zoom"], 14, 0.5, 16, 0.7, 18, 1],
+            "icon-size": ["interpolate", ["linear"], ["zoom"], 14, 0.7, 16, 0.95, 18, 1.3, 20, 1.5],
             "icon-allow-overlap": true,
             "icon-ignore-placement": true,
             "symbol-sort-key": ["get", "num"],
           },
           paint: {},
+        },
+        {
+          id: "commerces-pastilles",
+          type: "circle",
+          source: "commerces",
+          layout: { visibility: "none", "circle-sort-key": ["get", "num"] },
+          paint: {
+            "circle-color": ["get", "couleur"],
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], 14, 6.5, 16, 9, 18, 12, 20, 14],
+            "circle-stroke-color": "#ffffff",
+            "circle-stroke-width": 1.2,
+          },
         },
         {
           id: "commerces-etiquettes",
@@ -1005,7 +1018,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (id === "isochrones") return ["isochrones", "isochrones-ligne", "isochrones-cotes"];
     if (id === "equipements") return ["equipements"];
     if (id === "tc") return ["tc-lignes", "tc-refs", "tc-arrets", "tc-noms"];
-    if (id === "commerces") return ["commerces-icones", "commerces-etiquettes"];
+    if (id === "commerces") return ["commerces-icones", "commerces-pastilles", "commerces-etiquettes"];
     if (id === "lineaire") return ["lineaire-actif", "lineaire-vacant"];
     if (id === "patrimoine-mh") return ["patrimoine-abords", "patrimoine-mh", "patrimoine-noms"];
     if (id === "patrimoine-sites") return ["patrimoine-sites", "patrimoine-sites-ligne"];
@@ -1043,6 +1056,9 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       if (!layer) continue;
       let visible = e.actif;
       if (lid === "bati-2d") visible = e.actif && !mode3d;
+      if (lid === "commerces-icones") visible = e.actif && etiquettesCommerces !== "numeros";
+      if (lid === "commerces-pastilles") visible = e.actif && etiquettesCommerces === "numeros";
+      if (lid === "commerces-etiquettes") visible = e.actif && etiquettesCommerces !== "aucune";
       if (lid === "bati-cadastre") visible = e.actif && !mode3d && empriseBati === "cadastre";
       if (lid === "bati-3d") visible = e.actif && mode3d && batiRendu === "extrude";
       if (lid === "bati-contours-3d") visible = e.actif && mode3d && batiRendu === "extrude";
@@ -1079,9 +1095,10 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       if (lid === "tc-arrets") map.setPaintProperty(lid, "circle-stroke-opacity", e.opacite);
       if (lid === "tc-refs" || lid === "tc-noms") map.setPaintProperty(lid, "text-opacity", e.opacite);
       if (lid === "commerces-icones") map.setPaintProperty(lid, "icon-opacity", e.opacite);
-      if (lid === "commerces-etiquettes") {
-        map.setPaintProperty(lid, "text-opacity", e.opacite);
-        if (e.actif && etiquettesCommerces === "aucune") map.setLayoutProperty(lid, "visibility", "none");
+      if (lid === "commerces-etiquettes") map.setPaintProperty(lid, "text-opacity", e.opacite);
+      if (lid === "commerces-pastilles") {
+        map.setPaintProperty(lid, "circle-opacity", e.opacite);
+        map.setPaintProperty(lid, "circle-stroke-opacity", e.opacite);
       }
       if (lid === "cadastre-numeros") map.setPaintProperty(lid, "text-opacity", e.opacite);
     }
@@ -3212,39 +3229,45 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   let popupCommerce: maplibregl.Popup | null = null;
 
   /** Pictogrammes : pastille de la famille ; vacant en blanc cerclé de gris ; autre ou fermé en gris. */
+  /** Pictogramme d'une famille : pastille de couleur et emoji ; vacant en blanc cerclé de gris ; autre ou fermé en gris. */
+  function pictoCommerce(f: (typeof FAMILLES_COMMERCE)[number], v: "a" | "c" | "v" | "x", px: number): HTMLCanvasElement {
+    const R = 13, T = (R + 3) * 2;
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = T * px;
+    const g = cv.getContext("2d")!;
+    g.scale(px, px);
+    const c = T / 2;
+    g.beginPath();
+    g.arc(c, c, R, 0, Math.PI * 2);
+    g.fillStyle = v === "v" ? "#ffffff" : v === "x" ? "#8e8e93" : f.couleur;
+    g.fill();
+    g.lineWidth = v === "c" ? 2.6 : 1.6;
+    g.strokeStyle = v === "v" ? "#8e8e93" : "#ffffff";
+    if (v === "v") g.setLineDash([3, 2]);
+    g.stroke();
+    if (v === "c") {
+      g.setLineDash([]);
+      g.beginPath();
+      g.arc(c, c, R + 2, 0, Math.PI * 2);
+      g.lineWidth = 1;
+      g.strokeStyle = "#1d1d1f";
+      g.stroke();
+    }
+    g.font = `${v === "v" ? "bold 12px" : "13px"} -apple-system, "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = v === "v" ? "#8e8e93" : "#ffffff";
+    g.fillText(v === "v" ? "V" : f.picto, c, c + 0.5);
+    return cv;
+  }
   function iconesCommerces(): void {
-    const px = 2, R = 13, T = (R + 3) * 2;
+    const px = 2;
     for (const f of FAMILLES_COMMERCE)
       for (const v of ["a", "c", "v", "x"] as const) {
         const nom = `com-${f.id}-${v}`;
         if (map.hasImage(nom)) continue;
-        const cv = document.createElement("canvas");
-        cv.width = cv.height = T * px;
-        const g = cv.getContext("2d")!;
-        g.scale(px, px);
-        const c = T / 2;
-        g.beginPath();
-        g.arc(c, c, R, 0, Math.PI * 2);
-        g.fillStyle = v === "v" ? "#ffffff" : v === "x" ? "#8e8e93" : f.couleur;
-        g.fill();
-        g.lineWidth = v === "c" ? 2.6 : 1.6;
-        g.strokeStyle = v === "v" ? "#8e8e93" : "#ffffff";
-        if (v === "v") g.setLineDash([3, 2]);
-        g.stroke();
-        if (v === "c") {
-          g.setLineDash([]);
-          g.beginPath();
-          g.arc(c, c, R + 2, 0, Math.PI * 2);
-          g.lineWidth = 1;
-          g.strokeStyle = "#1d1d1f";
-          g.stroke();
-        }
-        g.font = `${v === "v" ? "bold 12px" : "13px"} -apple-system, "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
-        g.textAlign = "center";
-        g.textBaseline = "middle";
-        g.fillStyle = v === "v" ? "#8e8e93" : "#ffffff";
-        g.fillText(v === "v" ? "V" : f.picto, c, c + 0.5);
-        map.addImage(nom, g.getImageData(0, 0, cv.width, cv.height), { pixelRatio: px });
+        const cv = pictoCommerce(f, v, px);
+        map.addImage(nom, cv.getContext("2d")!.getImageData(0, 0, cv.width, cv.height), { pixelRatio: px });
       }
   }
 
@@ -3268,6 +3291,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           num: c.num,
           nom: etiquettesCommerces === "numeros" ? String(c.num) : c.nom || c.activite,
           icone: `com-${c.famille}-${variante(c.statut)}`,
+          couleur: c.statut === "vacant" || c.statut === "ferme" || c.statut === "autre" ? "#8e8e93" : FAMILLE[c.famille].couleur,
         },
         geometry: { type: "Point", coordinates: [c.lon, c.lat] },
       })),
@@ -3282,6 +3306,23 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     return d <= (site.radiusM ?? 300) * 1.05;
   }
 
+  /** Synthèse par famille (activités, hors vacants, fermés et autres activités), vacance et relevé. */
+  function syntheseCommerces() {
+    const actifs = commercesAffiches.filter((c) => c.statut !== "vacant" && c.statut !== "ferme" && c.statut !== "autre");
+    const vacants = commercesAffiches.filter((c) => c.statut === "vacant").length;
+    const familles = FAMILLES_COMMERCE.map((f) => {
+      const n = actifs.filter((c) => c.famille === f.id).length;
+      return { famille: f, n, pct: Math.round((n / Math.max(1, actifs.length)) * 100) };
+    }).filter((x) => x.n);
+    return {
+      familles,
+      actifs: actifs.length,
+      vacants,
+      tauxVacance: actifs.length + vacants ? Math.round((vacants / (actifs.length + vacants)) * 100) : 0,
+      verifies: commercesAffiches.filter((c) => c.statut !== "averifier").length,
+      total: commercesAffiches.length,
+    };
+  }
   function majPanneauCommerces(): void {
     const actifs = commercesAffiches.filter((c) => c.statut !== "vacant" && c.statut !== "ferme" && c.statut !== "autre");
     const vacants = commercesAffiches.filter((c) => c.statut === "vacant").length;
@@ -3422,14 +3463,26 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         /* rien */
       }
       root.querySelectorAll("[data-com-etiq]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-      // Numéros : plus petits, collés à la pastille, visibles plus tôt.
-      map.setLayoutProperty("commerces-etiquettes", "text-size", etiquettesCommerces === "numeros" ? 9.5 : 10.5);
-      map.setLayoutProperty("commerces-etiquettes", "text-radial-offset", etiquettesCommerces === "numeros" ? 0.9 : 1.1);
-      map.setLayerZoomRange("commerces-etiquettes", etiquettesCommerces === "numeros" ? 14.5 : 15.5, 24);
+      styleEtiquettesCommerces();
       majCommerces();
       appliquer("commerces");
     });
   });
+  /** Numéros : dans une pastille de la couleur de la famille (comme l'index), toujours affichés ; noms : à côté du pictogramme. */
+  function styleEtiquettesCommerces(): void {
+    const num = etiquettesCommerces === "numeros";
+    const L = "commerces-etiquettes";
+    map.setLayoutProperty(L, "text-font", [num ? "Source Sans Pro Bold" : "Source Sans Pro Regular"]);
+    map.setLayoutProperty(L, "text-size", num ? ["interpolate", ["linear"], ["zoom"], 14, 7.5, 16, 10, 18, 13, 20, 15] : 11);
+    map.setLayoutProperty(L, "text-variable-anchor", num ? ["center"] : ["left", "right", "top", "bottom"]);
+    map.setLayoutProperty(L, "text-radial-offset", num ? 0 : 1.4);
+    map.setLayoutProperty(L, "text-allow-overlap", num);
+    map.setLayoutProperty(L, "text-ignore-placement", num);
+    map.setPaintProperty(L, "text-color", num ? "#ffffff" : "#1d1d1f");
+    map.setPaintProperty(L, "text-halo-width", num ? 0 : 1.4);
+    map.setLayerZoomRange(L, num ? 0 : 15.5, 24);
+  }
+  void pret.then(styleEtiquettesCommerces);
 
   // Exports du relevé.
   const exportCommerces = (format: "csv" | "geojson") => {
@@ -3456,10 +3509,36 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   };
   q<HTMLButtonElement>('[data-com-action="csv"]').addEventListener("click", () => exportCommerces("csv"));
   q<HTMLButtonElement>('[data-com-action="geojson"]').addEventListener("click", () => exportCommerces("geojson"));
+  q<HTMLButtonElement>('[data-com-action="synthese"]').addEventListener("click", () => {
+    if (!commercesAffiches.length) return;
+    const sy = syntheseCommerces();
+    const l = [
+      `Commerces et services en rez-de-chaussée — ${site?.label ?? ""} — rayon ${site?.radiusM ?? ""} m — ${today()}`,
+      "Famille;Nombre;Part des activités (%)",
+      ...sy.familles.map((x) => `${x.famille.libelle};${x.n};${x.pct}`),
+      `Activités;${sy.actifs};100`,
+      `Locaux vacants;${sy.vacants};${sy.tauxVacance} (des locaux commerciaux)`,
+      `Relevé de terrain;${sy.verifies} / ${sy.total} points vérifiés;`,
+      "Sources : Sirene (INSEE, API Recherche d'entreprises) × OpenStreetMap ; relevé de terrain",
+    ];
+    telecharger(new Blob(["\ufeff" + l.join("\n")], { type: "text/csv;charset=utf-8" }), `commerces-synthese-${today()}.csv`);
+  });
 
   // Linéaire actif : façades occupées, à partir des commerces (relevé compris) et du bâti BD TOPO.
+  /** Parcelles du site : l'espace public est ce qu'elles ne couvrent pas (façades sur rue). */
+  let parcellesLineaire: { pour: SiteContext; liste: { lon: number; lat: number }[][] } | null = null;
   async function dessinerLineaire(): Promise<void> {
     if (!site || !etat.get("lineaire")!.actif) return;
+    const ctx = site;
+    if (parcellesLineaire?.pour !== ctx) {
+      etatCouche("lineaire", "Lecture du cadastre (espace public)…");
+      try {
+        parcellesLineaire = { pour: ctx, liste: await chargerParcelles(ctx.lat, ctx.lon, ctx.radiusM ?? 300) };
+      } catch {
+        parcellesLineaire = { pour: ctx, liste: [] }; // sans cadastre : mur extérieur le plus proche
+      }
+      if (site !== ctx) return;
+    }
     if (!batiComplet || batiComplet.ctx !== site) {
       etatCouche("lineaire", "Chargement des bâtiments…");
       await chargerCouche("bati");
@@ -3469,14 +3548,16 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   }
   function majLineaire(): void {
     if (!site || !etat.get("lineaire")!.actif || !dernierBatiData || !commercesAffiches.length) return;
-    const r = lineaireActif(commercesAffiches, dernierBatiData.buildings.map((b) => b.polygon), site.lat);
+    const parcelles = parcellesLineaire?.pour === site ? parcellesLineaire.liste : [];
+    const r = lineaireActif(commercesAffiches, dernierBatiData.buildings.map((b) => b.polygon), site.lat, parcelles);
     (map.getSource("lineaire") as maplibregl.GeoJSONSource | undefined)?.setData(r.geojson);
     const fr0 = (v: number) => Math.round(v).toLocaleString("fr-FR");
     etatCouche(
       "lineaire",
       `Façades actives : ${fr0(r.actifM)} m` +
         (r.vacantM ? ` · vacantes : ${fr0(r.vacantM)} m (${Math.round((r.vacantM / (r.actifM + r.vacantM)) * 100)} % du linéaire commercial)` : "") +
-        (commercesAffiches.some((c) => c.statut === "averifier") ? ". Points non encore vérifiés compris." : "."),
+        (commercesAffiches.some((c) => c.statut === "averifier") ? ". Points non encore vérifiés compris." : ".") +
+        (parcelles.length ? "" : " Cadastre indisponible : façade la plus proche, sur rue ou sur cour."),
     );
   }
 
@@ -3852,7 +3933,18 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       const familles = FAMILLES_COMMERCE.filter((f) => commercesAffiches.some((c) => c.famille === f.id));
       return {
         titre: "Commerces et services en rez-de-chaussée — index",
-        groupes: familles.map((f) => ({ titre: f.libelle, couleur: f.couleur })),
+        groupes: familles.map((f) => ({ titre: f.libelle, couleur: f.couleur, picto: pictoCommerce(f, "a", 6).toDataURL("image/png") })),
+        synthese: (() => {
+          const sy = syntheseCommerces();
+          return {
+            lignes: sy.familles.map((x) => ({ libelle: x.famille.libelle, n: x.n, pct: x.pct, couleur: x.famille.couleur })),
+            pied: [
+              `${sy.actifs} activités dans le rayon de ${site?.radiusM ?? "?"} m`,
+              sy.vacants ? `${sy.vacants} local${sy.vacants > 1 ? "ux" : ""} vacant${sy.vacants > 1 ? "s" : ""} (${sy.tauxVacance} %)` : "",
+              `Relevé : ${sy.verifies} / ${sy.total} points vérifiés`,
+            ].filter(Boolean),
+          };
+        })(),
         lignes: commercesAffiches.map((c) => ({
           num: c.num,
           nom: c.nom || "Sans nom",

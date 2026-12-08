@@ -10,6 +10,7 @@ import maplibregl from "maplibre-gl";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { altitudesMixtes, TAILLE_TUILE, type SourceAlt } from "./relief-dem";
 import { copierImages } from "./mise-en-page";
+import { RenduVeloute } from "./rendu-veloute";
 import type { ArbreOsm } from "../modules/soleil/fetch";
 
 export interface DonneesMaquette {
@@ -255,6 +256,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
         <button type="button" data-exag="1" aria-pressed="true">Relief ×1</button>
         <button type="button" data-exag="2" aria-pressed="false">×2</button>
       </div>
+      <label class="vm-lumiere" title="Profondeur de champ : net au centre de l'image, de plus en plus flou devant et derrière">Flou <input type="range" min="0" max="1" step="0.05" value="0.5" data-vm="flou" /></label>
       <label class="vm-lumiere">Lumière <input type="range" min="0.6" max="2" step="0.05" value="1.1" data-vm="lumiere" /></label>
       <button type="button" class="at-bouton" data-vm="png">Exporter PNG</button>
       <button type="button" class="at-bouton" data-vm="fermer">Fermer</button>
@@ -279,6 +281,14 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
     if (v >= 0.6 && v <= 2) lumiere = v;
   } catch { /* stockage indisponible */ }
   renderer.toneMappingExposure = lumiere;
+  // Rendu velouté : profondeur de champ, contrastes adoucis, grain de papier.
+  const veloute = new RenduVeloute(renderer);
+  const CLE_FLOU = "atelier:maquette-flou";
+  try {
+    const v = localStorage.getItem(CLE_FLOU);
+    if (v !== null && Number(v) >= 0 && Number(v) <= 1) veloute.flou = Number(v);
+  } catch { /* stockage indisponible */ }
+  const PLAGE = () => demi * 0.7;
   scene3.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   const demi = d.rayonM;
@@ -319,6 +329,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
   const taille = () => {
     const w = scene3.clientWidth, h = scene3.clientHeight;
     renderer.setSize(w, h);
+    veloute.setSize(renderer.domElement.width, renderer.domElement.height);
     persp.aspect = w / h;
     persp.updateProjectionMatrix();
     const v = demi * 1.75;
@@ -391,7 +402,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
       bati.castShadow = true;
       bati.receiveShadow = true;
       groupe.add(bati);
-      const aretes = new THREE.LineSegments(new THREE.EdgesGeometry(fusion, 35), new THREE.LineBasicMaterial({ color: 0xb3ada3, transparent: true, opacity: 0.8 }));
+      const aretes = new THREE.LineSegments(new THREE.EdgesGeometry(fusion, 35), new THREE.LineBasicMaterial({ color: 0xb3ada3, transparent: true, opacity: 0.5 }));
       groupe.add(aretes);
     }
     // Arbres : houppiers doux (sphère aplatie, cône pour les résineux), sans tronc.
@@ -438,7 +449,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
       orthoCam.position.copy(controles.target).addScaledVector(dir, demi * 10);
       orthoCam.lookAt(controles.target);
     }
-    renderer.render(scene, camera);
+    veloute.render(scene, camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, PLAGE());
   }
   controles.addEventListener("start", () => (tourne = false));
 
@@ -446,6 +457,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
     cancelAnimationFrame(anim);
     ro.disconnect();
     controles.dispose();
+    veloute.dispose();
     renderer.dispose();
     texture?.dispose();
     racine.remove();
@@ -468,6 +480,12 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
     renderer.toneMappingExposure = lumiere;
     try { localStorage.setItem(CLE_LUMIERE, String(lumiere)); } catch { /* stockage indisponible */ }
   });
+  const curseurFlou = racine.querySelector<HTMLInputElement>('[data-vm="flou"]')!;
+  curseurFlou.value = String(veloute.flou);
+  curseurFlou.addEventListener("input", () => {
+    veloute.flou = Number(curseurFlou.value);
+    try { localStorage.setItem(CLE_FLOU, String(veloute.flou)); } catch { /* stockage indisponible */ }
+  });
   groupeBoutons("data-forme", (v) => ((forme = v as Forme), construire()));
   groupeBoutons("data-exag", (v) => ((exag = Number(v)), construire()));
   groupeBoutons("data-proj", (v) => {
@@ -480,7 +498,8 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
     const pr = renderer.getPixelRatio();
     renderer.setPixelRatio(f * pr);
     renderer.setSize(w, h, false);
-    renderer.render(scene, camera);
+    veloute.setSize(renderer.domElement.width, renderer.domElement.height);
+    veloute.render(scene, camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, PLAGE());
     const c = document.createElement("canvas");
     c.width = renderer.domElement.width;
     c.height = renderer.domElement.height;

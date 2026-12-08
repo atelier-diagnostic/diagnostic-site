@@ -487,6 +487,10 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 12.5 5 7l3 3 2.5-4 4 6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/><path d="M1.5 14.5h13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
           <span>Coupe</span>
         </button>
+        <button type="button" class="at-outil at-maquette-btn" title="Maquette d'étude : le plan composé ici, plaqué sur le relief, découpé en bloc carré ou rond, avec le bâti et les arbres en volumes ; export PNG">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6.2 8 3l6 3.2-6 3.2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M2 6.2v3.6L8 13l6-3.2V6.2M8 9.4V13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+          <span>Maquette</span>
+        </button>
       </div>
       <div class="at-coupe-aide" hidden>Cliquez le point A <span class="at-note">· Échap pour annuler</span></div>
       <div class="at-coupe-aide at-esq-aide" hidden><span data-esq-aide-texte></span> <span class="at-note">· Échap pour annuler</span></div>
@@ -3571,6 +3575,31 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         (parcelles.length ? "" : " Cadastre indisponible : façade la plus proche, sur rue ou sur cour."),
     );
   }
+
+  // --- Vue maquette ------------------------------------------------------------------------
+  q<HTMLButtonElement>(".at-maquette-btn").addEventListener("click", async () => {
+    if (!site) return;
+    const ctx = site;
+    const btn = q<HTMLButtonElement>(".at-maquette-btn");
+    btn.disabled = true;
+    try {
+      if (!batiComplet || batiComplet.ctx !== ctx) await chargerCouche("bati");
+      const { ouvrirVueMaquette } = await import("./vue-maquette");
+      await ouvrirVueMaquette({
+        map,
+        lat: ctx.lat,
+        lon: ctx.lon,
+        rayonM: ctx.radiusM ?? 300,
+        label: ctx.label,
+        source: sourceAlt,
+        batiments: (dernierBatiData?.buildings ?? []).map((b) => ({ ring: b.polygon.map((p) => [p.lon, p.lat] as [number, number]), h: b.heightM ?? DEFAULT_HEIGHT_M })),
+        arbres: etat.get("arbres")!.actif && derniersArbres ? derniersArbres.arbres : [],
+        soleil: dernierSoleil,
+      });
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   // --- Données dépendant du site ---------------------------------------------------
   const charge = new Set<string>();

@@ -358,6 +358,15 @@ export const COUCHES: CoucheDef[] = [
     note: "Pré-inventaire dans le rayon d'analyse : établissements actifs dont l'activité se tient d'ordinaire en rez-de-chaussée (commerce de détail, restauration, santé de ville, services aux particuliers), rapprochés des vitrines d'OpenStreetMap. Le rez-de-chaussée n'est écrit dans aucune base : chaque point est « à vérifier » tant que le relevé de terrain ne l'a pas confirmé (ou déclaré vacant, autre activité, fermé). Relevé gardé dans ce navigateur, exportable.",
   },
   {
+    id: "lineaire",
+    famille: "Commerces",
+    titre: "Linéaire actif des façades",
+    source: "Commerces en rez-de-chaussée × IGN BD TOPO®",
+    active: false,
+    opacite: 1,
+    note: "Chaque commerce est rattaché à la façade de bâtiment la plus proche (un mur que ne touche aucun autre bâtiment, à moins de 20 m) ; la façade entière est tracée, à la couleur de la famille du commerce, en gris pointillé si le local est vacant. Les longueurs se lisent en mètres de façade. Suit le relevé de terrain : fermé et autre activité ne comptent pas.",
+  },
+  {
     id: "perimetre-projet",
     famille: "Repères",
     titre: "Périmètre de projet",

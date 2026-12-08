@@ -197,6 +197,19 @@ export interface Reglages {
 }
 
 /** Géométrie de la planche (mm) : page, marges, bandeau, zone carte. */
+/**
+ * Images ajoutées à la volée sur la carte de l'atelier (pictogrammes des
+ * commerces…) : elles ne sont pas dans le style ; la carte hors écran les
+ * demande quand elle en a besoin, on les lui recopie.
+ */
+export function copierImages(source: maplibregl.Map, cible: maplibregl.Map): void {
+  cible.on("styleimagemissing", (ev: { id: string }) => {
+    const img = (source as unknown as { style: { getImage(id: string): { data: { width: number; height: number; data: Uint8Array | Uint8ClampedArray }; pixelRatio: number; sdf?: boolean } | undefined } }).style.getImage(ev.id);
+    if (!img || cible.hasImage(ev.id)) return;
+    cible.addImage(ev.id, { width: img.data.width, height: img.data.height, data: new Uint8Array(img.data.data) }, { pixelRatio: img.pixelRatio, sdf: img.sdf });
+  });
+}
+
 export function gabarit(r: Reglages) {
   const [a, b] = r.format === "libre" ? r.libre : FORMATS[r.format];
   const [w, h] = r.paysage ? [Math.max(a, b), Math.min(a, b)] : [Math.min(a, b), Math.max(a, b)];
@@ -362,6 +375,7 @@ export async function rendre(
     fadeDuration: 0,
     canvasContextAttributes: { preserveDrawingBuffer: true },
   });
+  copierImages(map, hors);
   try {
     await new Promise<void>((ok) => hors.once("load", () => ok()));
     if (arbres) {

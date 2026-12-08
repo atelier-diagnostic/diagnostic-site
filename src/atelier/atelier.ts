@@ -44,7 +44,7 @@ import { creerCoucheCanopee3D } from "./canopee3d";
 import { creerCoucheBati3D, type BilanBati3D } from "./bati3d";
 import { creerCoucheContours3D } from "./contours3d";
 import {
-  appliquerReleve, chargerCommerces, chargerParcelles, lineaireActif, ecrireReleve, FAMILLE, FAMILLES_COMMERCE, lireReleve, STATUTS, versCsv,
+  appliquerReleve, chargerCommerces, chargerParcelles, lineaireActif, recalerDansParcelles, ecrireReleve, FAMILLE, FAMILLES_COMMERCE, lireReleve, STATUTS, versCsv,
   type Commerce, type FamilleCommerce, type Releve, type StatutCommerce,
 } from "./commerces";
 import { pointInPolygon } from "../core/geo";
@@ -3212,6 +3212,17 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   });
 
   // --- Commerces et services en rez-de-chaussée --------------------------------------------
+  /** Parcelles du site : l'espace public est ce qu'elles ne couvrent pas (façades sur rue, points dans la rue). */
+  let parcellesLineaire: { pour: SiteContext; liste: { lon: number; lat: number }[][] } | null = null;
+  let parcellesEnCours: Promise<void> | null = null;
+  function parcellesDuSite(ctx: SiteContext): Promise<void> {
+    if (parcellesLineaire?.pour === ctx) return Promise.resolve();
+    parcellesEnCours ??= chargerParcelles(ctx.lat, ctx.lon, ctx.radiusM ?? 300)
+      .then((liste) => void (parcellesLineaire = { pour: ctx, liste }))
+      .catch(() => void (parcellesLineaire = { pour: ctx, liste: [] })) // sans cadastre : mur extérieur le plus proche
+      .finally(() => (parcellesEnCours = null));
+    return parcellesEnCours;
+  }
   let commercesPour: SiteContext | null = null;
   /** Pré-inventaire du site (sources), sans le relevé. */
   let commercesBase: Commerce[] = [];
@@ -3359,12 +3370,18 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     try {
       const inv = await chargerCommerces(ctx.lat, ctx.lon, ctx.radiusM ?? 300, (t) => site === ctx && etatCouche("commerces", t));
       if (site !== ctx) return;
+      // Points tombés dans la rue (terrasse, adresse) : ramenés devant leur façade.
+      etatCouche("commerces", "Recalage sur le cadastre…");
+      await parcellesDuSite(ctx);
+      if (site !== ctx) return;
+      const recales = recalerDansParcelles(inv.commerces, parcellesLineaire?.liste ?? [], ctx.lat);
       commercesBase = inv.commerces;
       majCommerces();
       const deux = inv.commerces.filter((c) => c.sources.length > 1).length;
       etatCouche(
         "commerces",
         `${inv.commerces.length} points : ${deux} trouvés dans les deux sources, ${inv.commerces.filter((c) => c.sources[0] === "sirene" && c.sources.length === 1).length} dans Sirene seul, ${inv.commerces.filter((c) => c.sources[0] === "osm" && c.sources.length === 1).length} dans OpenStreetMap seul.` +
+          (recales ? ` ${recales} point${recales > 1 ? "s" : ""} tombé${recales > 1 ? "s" : ""} sur l'espace public ramené${recales > 1 ? "s" : ""} devant la façade.` : "") +
           (inv.erreurs.length ? ` ${inv.erreurs.join(" et ")} n'a pas répondu : inventaire partiel.` : ""),
       );
     } catch {
@@ -3525,18 +3542,12 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   });
 
   // Linéaire actif : façades occupées, à partir des commerces (relevé compris) et du bâti BD TOPO.
-  /** Parcelles du site : l'espace public est ce qu'elles ne couvrent pas (façades sur rue). */
-  let parcellesLineaire: { pour: SiteContext; liste: { lon: number; lat: number }[][] } | null = null;
   async function dessinerLineaire(): Promise<void> {
     if (!site || !etat.get("lineaire")!.actif) return;
     const ctx = site;
     if (parcellesLineaire?.pour !== ctx) {
       etatCouche("lineaire", "Lecture du cadastre (espace public)…");
-      try {
-        parcellesLineaire = { pour: ctx, liste: await chargerParcelles(ctx.lat, ctx.lon, ctx.radiusM ?? 300) };
-      } catch {
-        parcellesLineaire = { pour: ctx, liste: [] }; // sans cadastre : mur extérieur le plus proche
-      }
+      await parcellesDuSite(ctx);
       if (site !== ctx) return;
     }
     if (!batiComplet || batiComplet.ctx !== site) {

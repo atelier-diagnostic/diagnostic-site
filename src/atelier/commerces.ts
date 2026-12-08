@@ -561,7 +561,8 @@ export async function chargerParcelles(lat: number, lon: number, rayonM: number)
  * parfois au milieu du bâtiment ; on cherche donc la façade sur rue :
  *  1. un mur sur l'espace public (devant lui, ni bâtiment ni parcelle cadastrée)
  *     du bâtiment qui contient le point, ou du plus proche ;
- *  2. à défaut, un mur sur l'espace public à moins de 15 m ;
+ *  2. à défaut, un mur sur l'espace public à moins de 30 m (point au fond
+ *     de l'îlot : la vitrine est sur la rue la plus proche) ;
  *  3. à défaut (sans cadastre), le mur extérieur non mitoyen le plus proche.
  * Le mur entier est tracé, à la couleur de la famille ; vacant en gris.
  */
@@ -596,11 +597,14 @@ export function lineaireActif(
     const a = polys[k][i], b = polys[k][i + 1];
     const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
     let n = 0;
-    for (const sgn of [1, -1]) {
-      const q: Pt = [a[0] + dx / 2 + (sgn * dy * 2) / L, a[1] + dy / 2 - (sgn * dx * 2) / L];
-      if (dansUn(q, polys, bPolys)) continue;
-      n = Math.max(n, avecCadastre && !dansUn(q, parc, bParc) ? 2 : 1);
-    }
+    // Devant le mur, à 2 m puis 3,5 m : la BD TOPO et le cadastre diffèrent
+    // souvent d'un à deux mètres, la façade peut être en retrait de la limite.
+    for (const sgn of [1, -1])
+      for (const e of [2, 3.5]) {
+        const q: Pt = [a[0] + dx / 2 + (sgn * dy * e) / L, a[1] + dy / 2 - (sgn * dx * e) / L];
+        if (dansUn(q, polys, bPolys)) continue;
+        n = Math.max(n, avecCadastre && !dansUn(q, parc, bParc) ? 2 : 1);
+      }
     cacheMur.set(cle, n);
     return n;
   };
@@ -632,7 +636,7 @@ export function lineaireActif(
     const plusProche = (l: typeof cands) => (l.length ? l.reduce((m, x) => (x.d < m.d ? x : m)) : null);
     const choix =
       plusProche(cands.filter((m) => m.k === proche && m.n === 2)) ??
-      plusProche(cands.filter((m) => m.n === 2 && m.d <= 15)) ??
+      plusProche(cands.filter((m) => m.n === 2)) ??
       plusProche(cands.filter((m) => m.n >= 1 && m.d <= 20));
     if (!choix) continue;
     const cle = `${choix.k}:${choix.i}`;
@@ -656,4 +660,51 @@ export function lineaireActif(
     });
   }
   return { geojson: { type: "FeatureCollection", features }, actifM, vacantM };
+}
+
+/**
+ * Points tombés sur l'espace public (vitrine d'OpenStreetMap posée sur la
+ * terrasse, adresse géocodée au milieu de la rue) : ramenés à 2,5 m à
+ * l'intérieur de la parcelle la plus proche (à moins de 30 m), donc devant
+ * leur façade.
+ */
+export function recalerDansParcelles<T extends { lon: number; lat: number }>(liste: T[], parcelles: { lon: number; lat: number }[][], lat0: number): number {
+  if (!parcelles.length) return 0;
+  const kx = 111_320 * Math.cos((lat0 * Math.PI) / 180), ky = 110_540;
+  const parc = parcelles.map((p) => p.map((q) => [q.lon * kx, q.lat * ky] as Pt));
+  const bo = parc.map((p) => {
+    const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  });
+  const dans = (q: Pt, p: Pt[]) => {
+    let c = false;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++)
+      if (p[i][1] > q[1] !== p[j][1] > q[1] && q[0] < ((p[j][0] - p[i][0]) * (q[1] - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) c = !c;
+    return c;
+  };
+  let n = 0;
+  for (const c of liste) {
+    const q: Pt = [c.lon * kx, c.lat * ky];
+    if (parc.some((p, k) => q[0] >= bo[k][0] && q[0] <= bo[k][2] && q[1] >= bo[k][1] && q[1] <= bo[k][3] && dans(q, p))) continue;
+    let best: { P: Pt; d: number } | null = null;
+    parc.forEach((p, k) => {
+      if (q[0] < bo[k][0] - 30 || q[0] > bo[k][2] + 30 || q[1] < bo[k][1] - 30 || q[1] > bo[k][3] + 30) return;
+      for (let i = 0; i < p.length - 1; i++) {
+        const a = p[i], b = p[i + 1];
+        const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+        if (!L2) continue;
+        const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / L2));
+        const P: Pt = [a[0] + t * dx, a[1] + t * dy];
+        const d = Math.hypot(q[0] - P[0], q[1] - P[1]);
+        if (d <= 30 && (!best || d < best.d)) best = { P, d };
+      }
+    });
+    if (!best) continue;
+    const { P, d } = best as { P: Pt; d: number };
+    const u: Pt = d > 0.01 ? [(P[0] - q[0]) / d, (P[1] - q[1]) / d] : [0, 0];
+    c.lon = (P[0] + u[0] * 2.5) / kx;
+    c.lat = (P[1] + u[1] * 2.5) / ky;
+    n++;
+  }
+  return n;
 }

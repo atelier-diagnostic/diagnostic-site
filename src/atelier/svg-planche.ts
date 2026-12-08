@@ -20,7 +20,7 @@
 import maplibregl from "maplibre-gl";
 import { nordSolaire } from "./nord-solaire";
 import {
-  gabarit, emprise, rendre, blocNordEchelle, ll2merc, MERC,
+  gabarit, emprise, rendre, blocNordEchelle, ll2merc, MERC, copierImages,
   type Reglages, type Camera3D, type ElementLegende,
 } from "./mise-en-page";
 import type { ArbreOsm } from "../modules/soleil/fetch";
@@ -102,6 +102,7 @@ async function lireTuiles(map: maplibregl.Map, couches: CoucheStyle[], centre: m
   div.style.cssText = `position:fixed;left:-${COTE * 2}px;top:0;width:${COTE}px;height:${COTE}px;pointer-events:none;`;
   document.body.appendChild(div);
   const hors = new maplibregl.Map({ container: div, style, center: centre, zoom, interactive: false, attributionControl: false, pixelRatio: 1, fadeDuration: 0 });
+  copierImages(map, hors);
   const res = new Map<string, MorceauTuile[]>();
   const vus = new Set<string>();
   try {

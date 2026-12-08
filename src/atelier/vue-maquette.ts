@@ -102,8 +102,10 @@ async function rendrePlan(src: maplibregl.Map, lat: number, lon: number, demi: n
   const div = document.createElement("div");
   div.style.cssText = `position:fixed;left:-${cote + 50}px;top:0;width:${cote}px;height:${cote}px;pointer-events:none;`;
   document.body.appendChild(div);
-  const mpp = (2 * demi) / cote;
-  const zoom = Math.log2((156543.03392 * Math.cos((lat * Math.PI) / 180)) / mpp);
+  // MapLibre : monde de 512 px au zoom 0. On cadre 10 % plus large, puis on recadre
+  // exactement sur les coins du bloc projetés par la carte elle-même.
+  const mpp = (2 * demi * 1.1) / cote;
+  const zoom = Math.log2((78271.51696 * Math.cos((lat * Math.PI) / 180)) / mpp);
   const hors = new maplibregl.Map({
     container: div,
     style,
@@ -123,7 +125,17 @@ async function rendrePlan(src: maplibregl.Map, lat: number, lon: number, demi: n
     });
     const c = document.createElement("canvas");
     c.width = c.height = cote;
-    c.getContext("2d")!.drawImage(hors.getCanvas(), 0, 0, cote, cote);
+    const k = 1 / Math.cos((lat * Math.PI) / 180);
+    const cx = (lon * C) / 180, cy = (Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * C) / Math.PI;
+    const versLonLat = (mx: number, my: number): [number, number] => [
+      (mx / C) * 180,
+      (Math.atan(Math.exp((my / C) * Math.PI)) * 360) / Math.PI - 90,
+    ];
+    const no = hors.project(versLonLat(cx - demi * k, cy + demi * k));
+    const se = hors.project(versLonLat(cx + demi * k, cy - demi * k));
+    const toile = hors.getCanvas();
+    const rx = toile.width / hors.getContainer().clientWidth;
+    c.getContext("2d")!.drawImage(toile, no.x * rx, no.y * rx, (se.x - no.x) * rx, (se.y - no.y) * rx, 0, 0, cote, cote);
     return c;
   } finally {
     hors.remove();
@@ -216,8 +228,11 @@ function tranches(forme: Forme, demi: number, r: Relief, z0: number, exag: numbe
 
 // --- Vue ---------------------------------------------------------------------------------
 export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
-  const k = 111_320 * Math.cos((d.lat * Math.PI) / 180);
-  const loc = (lon: number, lat: number): [number, number] => [(lon - d.lon) * k, -(lat - d.lat) * 110_540];
+  // Même repère que le relief et le plan : Mercator ramené au sol (× cos φ0).
+  const cosφ = Math.cos((d.lat * Math.PI) / 180);
+  const merY = (lat: number) => (Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * C) / Math.PI;
+  const cy0 = merY(d.lat);
+  const loc = (lon: number, lat: number): [number, number] => [((lon - d.lon) * C * cosφ) / 180, -(merY(lat) - cy0) * cosφ];
   let forme: Forme = "carre";
   let ortho = false;
   let exag = 1;

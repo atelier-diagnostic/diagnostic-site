@@ -10,6 +10,7 @@ import maplibregl from "maplibre-gl";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { altitudesMixtes, TAILLE_TUILE, type SourceAlt } from "./relief-dem";
 import { copierImages } from "./mise-en-page";
+import { RenduVeloute } from "./rendu-veloute";
 import type { ArbreOsm } from "../modules/soleil/fetch";
 
 export interface DonneesMaquette {
@@ -102,8 +103,10 @@ async function rendrePlan(src: maplibregl.Map, lat: number, lon: number, demi: n
   const div = document.createElement("div");
   div.style.cssText = `position:fixed;left:-${cote + 50}px;top:0;width:${cote}px;height:${cote}px;pointer-events:none;`;
   document.body.appendChild(div);
-  const mpp = (2 * demi) / cote;
-  const zoom = Math.log2((156543.03392 * Math.cos((lat * Math.PI) / 180)) / mpp);
+  // MapLibre : monde de 512 px au zoom 0. On cadre 10 % plus large, puis on recadre
+  // exactement sur les coins du bloc projetés par la carte elle-même.
+  const mpp = (2 * demi * 1.1) / cote;
+  const zoom = Math.log2((78271.51696 * Math.cos((lat * Math.PI) / 180)) / mpp);
   const hors = new maplibregl.Map({
     container: div,
     style,
@@ -123,7 +126,17 @@ async function rendrePlan(src: maplibregl.Map, lat: number, lon: number, demi: n
     });
     const c = document.createElement("canvas");
     c.width = c.height = cote;
-    c.getContext("2d")!.drawImage(hors.getCanvas(), 0, 0, cote, cote);
+    const k = 1 / Math.cos((lat * Math.PI) / 180);
+    const cx = (lon * C) / 180, cy = (Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * C) / Math.PI;
+    const versLonLat = (mx: number, my: number): [number, number] => [
+      (mx / C) * 180,
+      (Math.atan(Math.exp((my / C) * Math.PI)) * 360) / Math.PI - 90,
+    ];
+    const no = hors.project(versLonLat(cx - demi * k, cy + demi * k));
+    const se = hors.project(versLonLat(cx + demi * k, cy - demi * k));
+    const toile = hors.getCanvas();
+    const rx = toile.width / hors.getContainer().clientWidth;
+    c.getContext("2d")!.drawImage(toile, no.x * rx, no.y * rx, (se.x - no.x) * rx, (se.y - no.y) * rx, 0, 0, cote, cote);
     return c;
   } finally {
     hors.remove();
@@ -216,8 +229,11 @@ function tranches(forme: Forme, demi: number, r: Relief, z0: number, exag: numbe
 
 // --- Vue ---------------------------------------------------------------------------------
 export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
-  const k = 111_320 * Math.cos((d.lat * Math.PI) / 180);
-  const loc = (lon: number, lat: number): [number, number] => [(lon - d.lon) * k, -(lat - d.lat) * 110_540];
+  // Même repère que le relief et le plan : Mercator ramené au sol (× cos φ0).
+  const cosφ = Math.cos((d.lat * Math.PI) / 180);
+  const merY = (lat: number) => (Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * C) / Math.PI;
+  const cy0 = merY(d.lat);
+  const loc = (lon: number, lat: number): [number, number] => [((lon - d.lon) * C * cosφ) / 180, -(merY(lat) - cy0) * cosφ];
   let forme: Forme = "carre";
   let ortho = false;
   let exag = 1;
@@ -240,6 +256,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
         <button type="button" data-exag="1" aria-pressed="true">Relief ×1</button>
         <button type="button" data-exag="2" aria-pressed="false">×2</button>
       </div>
+      <label class="vm-lumiere" title="Profondeur de champ : net au centre de l'image, de plus en plus flou devant et derrière">Flou <input type="range" min="0" max="1" step="0.05" value="0.5" data-vm="flou" /></label>
       <label class="vm-lumiere">Lumière <input type="range" min="0.6" max="2" step="0.05" value="1.1" data-vm="lumiere" /></label>
       <button type="button" class="at-bouton" data-vm="png">Exporter PNG</button>
       <button type="button" class="at-bouton" data-vm="fermer">Fermer</button>
@@ -264,6 +281,14 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
     if (v >= 0.6 && v <= 2) lumiere = v;
   } catch { /* stockage indisponible */ }
   renderer.toneMappingExposure = lumiere;
+  // Rendu velouté : profondeur de champ, contrastes adoucis, grain de papier.
+  const veloute = new RenduVeloute(renderer);
+  const CLE_FLOU = "atelier:maquette-flou";
+  try {
+    const v = localStorage.getItem(CLE_FLOU);
+    if (v !== null && Number(v) >= 0 && Number(v) <= 1) veloute.flou = Number(v);
+  } catch { /* stockage indisponible */ }
+  const PLAGE = () => demi * 0.7;
   scene3.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   const demi = d.rayonM;
@@ -304,6 +329,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
   const taille = () => {
     const w = scene3.clientWidth, h = scene3.clientHeight;
     renderer.setSize(w, h);
+    veloute.setSize(renderer.domElement.width, renderer.domElement.height);
     persp.aspect = w / h;
     persp.updateProjectionMatrix();
     const v = demi * 1.75;
@@ -376,7 +402,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
       bati.castShadow = true;
       bati.receiveShadow = true;
       groupe.add(bati);
-      const aretes = new THREE.LineSegments(new THREE.EdgesGeometry(fusion, 35), new THREE.LineBasicMaterial({ color: 0xb3ada3, transparent: true, opacity: 0.8 }));
+      const aretes = new THREE.LineSegments(new THREE.EdgesGeometry(fusion, 35), new THREE.LineBasicMaterial({ color: 0xb3ada3, transparent: true, opacity: 0.5 }));
       groupe.add(aretes);
     }
     // Arbres : houppiers doux (sphère aplatie, cône pour les résineux), sans tronc.
@@ -423,7 +449,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
       orthoCam.position.copy(controles.target).addScaledVector(dir, demi * 10);
       orthoCam.lookAt(controles.target);
     }
-    renderer.render(scene, camera);
+    veloute.render(scene, camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, PLAGE());
   }
   controles.addEventListener("start", () => (tourne = false));
 
@@ -431,6 +457,7 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
     cancelAnimationFrame(anim);
     ro.disconnect();
     controles.dispose();
+    veloute.dispose();
     renderer.dispose();
     texture?.dispose();
     racine.remove();
@@ -453,6 +480,12 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
     renderer.toneMappingExposure = lumiere;
     try { localStorage.setItem(CLE_LUMIERE, String(lumiere)); } catch { /* stockage indisponible */ }
   });
+  const curseurFlou = racine.querySelector<HTMLInputElement>('[data-vm="flou"]')!;
+  curseurFlou.value = String(veloute.flou);
+  curseurFlou.addEventListener("input", () => {
+    veloute.flou = Number(curseurFlou.value);
+    try { localStorage.setItem(CLE_FLOU, String(veloute.flou)); } catch { /* stockage indisponible */ }
+  });
   groupeBoutons("data-forme", (v) => ((forme = v as Forme), construire()));
   groupeBoutons("data-exag", (v) => ((exag = Number(v)), construire()));
   groupeBoutons("data-proj", (v) => {
@@ -465,7 +498,8 @@ export async function ouvrirVueMaquette(d: DonneesMaquette): Promise<void> {
     const pr = renderer.getPixelRatio();
     renderer.setPixelRatio(f * pr);
     renderer.setSize(w, h, false);
-    renderer.render(scene, camera);
+    veloute.setSize(renderer.domElement.width, renderer.domElement.height);
+    veloute.render(scene, camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, PLAGE());
     const c = document.createElement("canvas");
     c.width = renderer.domElement.width;
     c.height = renderer.domElement.height;

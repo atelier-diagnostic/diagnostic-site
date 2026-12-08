@@ -62,7 +62,7 @@ export interface OptionsMiseEnPage {
 
 export interface IndexPlanche {
   titre: string;
-  groupes: { titre: string; couleur: string }[];
+  groupes: { titre: string; couleur: string; /** Pictogramme (PNG en data URL) devant l'en-tête. */ picto?: string }[];
   lignes: { num: number; nom: string; detail: string; couleur: string; groupe: number; lon: number; lat: number }[];
 }
 
@@ -114,8 +114,10 @@ export function pageIndex(doc: jsPDF, g: ReturnType<typeof gabarit>, r: Reglages
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8 * f);
     doc.setTextColor(...hex(gr.couleur));
-    doc.text(gr.titre, x, y);
-    y += haut * 1.15;
+    const tp = 4.2 * f; // pictogramme de la famille, devant l'en-tête
+    if (gr.picto) doc.addImage(gr.picto, "PNG", x - 0.3 * f, y - tp * 0.78, tp, tp);
+    doc.text(gr.titre, gr.picto ? x + tp + 0.8 * f : x, y);
+    y += haut * (gr.picto ? 1.35 : 1.15);
     doc.setFont("helvetica", "normal");
     for (const l of lignes) {
       if (y + haut > yMax) suivante();

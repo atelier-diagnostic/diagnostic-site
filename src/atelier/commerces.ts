@@ -539,68 +539,109 @@ export function versCsv(liste: (Commerce & { statut: StatutCommerce; note?: stri
 // --- Linéaire actif des façades -------------------------------------------------------------
 type Pt = [number, number];
 
+/** Parcelles cadastrales (Parcellaire Express) dans un carré autour du site : ce qui n'en fait pas partie est l'espace public. */
+export async function chargerParcelles(lat: number, lon: number, rayonM: number): Promise<{ lon: number; lat: number }[][]> {
+  const r = rayonM + 60;
+  const dLat = r / 110_540, dLon = r / (111_320 * Math.cos((lat * Math.PI) / 180));
+  const url =
+    `https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=CADASTRALPARCELS.PARCELLAIRE_EXPRESS:parcelle` +
+    `&OUTPUTFORMAT=application/json&SRSNAME=EPSG:4326&COUNT=5000&BBOX=${(lon - dLon).toFixed(6)},${(lat - dLat).toFixed(6)},${(lon + dLon).toFixed(6)},${(lat + dLat).toFixed(6)},EPSG:4326`;
+  const fc = await fetchJson<GeoJSON.FeatureCollection>(url, { cacheKey: "wfs:parcelles-lineaire", ttlMs: 30 * 24 * 60 * 60 * 1000, timeoutMs: 30_000, retries: 2 });
+  const out: { lon: number; lat: number }[][] = [];
+  for (const f of fc.features) {
+    const g = f.geometry;
+    const polys = g?.type === "Polygon" ? [g.coordinates] : g?.type === "MultiPolygon" ? g.coordinates : [];
+    for (const p of polys) if (p[0]) out.push(p[0].map(([x, y]) => ({ lon: x, lat: y })));
+  }
+  return out;
+}
+
 /**
- * Façades occupées : chaque commerce est rattaché au mur extérieur de bâtiment
- * le plus proche (à moins de 20 m) — un mur qu'aucun autre bâtiment ne touche,
- * donc une façade et non un mur mitoyen. Le mur entier est retenu (une travée
- * de façade ou la façade d'un petit immeuble en centre ancien). Rendu : actif
- * (couleur de la famille), vacant (gris), avec les longueurs.
+ * Façades occupées. Le point d'un commerce est souvent celui de l'adresse,
+ * parfois au milieu du bâtiment ; on cherche donc la façade sur rue :
+ *  1. un mur sur l'espace public (devant lui, ni bâtiment ni parcelle cadastrée)
+ *     du bâtiment qui contient le point, ou du plus proche ;
+ *  2. à défaut, un mur sur l'espace public à moins de 15 m ;
+ *  3. à défaut (sans cadastre), le mur extérieur non mitoyen le plus proche.
+ * Le mur entier est tracé, à la couleur de la famille ; vacant en gris.
  */
 export function lineaireActif(
   liste: { famille: FamilleCommerce; statut: StatutCommerce; lon: number; lat: number }[],
   batiments: { lon: number; lat: number }[][],
   lat0: number,
+  parcelles: { lon: number; lat: number }[][] = [],
 ): { geojson: GeoJSON.FeatureCollection; actifM: number; vacantM: number } {
   const kx = 111_320 * Math.cos((lat0 * Math.PI) / 180), ky = 110_540;
-  const polys = batiments.map((b) => b.map((p) => [p.lon * kx, p.lat * ky] as Pt));
-  const boites = polys.map((p) => {
+  const versXY = (l: { lon: number; lat: number }[][]) => l.map((b) => b.map((p) => [p.lon * kx, p.lat * ky] as Pt));
+  const boite = (p: Pt[]) => {
     const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-  });
-  const dedans = (q: Pt, skip: number) =>
-    polys.some((p, k) => {
-      if (k === skip) return false;
-      const b = boites[k];
-      if (q[0] < b[0] || q[0] > b[2] || q[1] < b[1] || q[1] > b[3]) return false;
-      let c = false;
-      for (let i = 0, j = p.length - 1; i < p.length; j = i++)
-        if (p[i][1] > q[1] !== p[j][1] > q[1] && q[0] < ((p[j][0] - p[i][0]) * (q[1] - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) c = !c;
-      return c;
-    });
-  // Façade : segment (k, i) ; une seule entrée par mur, le premier commerce rattaché donne la couleur.
+  };
+  const polys = versXY(batiments), bPolys = polys.map(boite);
+  const parc = versXY(parcelles), bParc = parc.map(boite);
+  const dansPoly = (q: Pt, p: Pt[]) => {
+    let c = false;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++)
+      if (p[i][1] > q[1] !== p[j][1] > q[1] && q[0] < ((p[j][0] - p[i][0]) * (q[1] - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) c = !c;
+    return c;
+  };
+  const dansUn = (q: Pt, ps: Pt[][], bs: number[][]) => ps.some((p, k) => q[0] >= bs[k][0] && q[0] <= bs[k][2] && q[1] >= bs[k][1] && q[1] <= bs[k][3] && dansPoly(q, p));
+  const avecCadastre = parc.length > 0;
+  /** Côté d'un mur : 0 mitoyen, 1 extérieur (cour, jardin), 2 sur l'espace public. */
+  const cacheMur = new Map<string, number>();
+  const natureMur = (k: number, i: number): number => {
+    const cle = `${k}:${i}`;
+    const v = cacheMur.get(cle);
+    if (v !== undefined) return v;
+    const a = polys[k][i], b = polys[k][i + 1];
+    const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+    let n = 0;
+    for (const sgn of [1, -1]) {
+      const q: Pt = [a[0] + dx / 2 + (sgn * dy * 2) / L, a[1] + dy / 2 - (sgn * dx * 2) / L];
+      if (dansUn(q, polys, bPolys)) continue;
+      n = Math.max(n, avecCadastre && !dansUn(q, parc, bParc) ? 2 : 1);
+    }
+    cacheMur.set(cle, n);
+    return n;
+  };
+  const distMur = (q: Pt, k: number, i: number) => {
+    const a = polys[k][i], b = polys[k][i + 1];
+    const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+    const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / L2));
+    return Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy);
+  };
   const murs = new Map<string, { a: Pt; b: Pt; famille: FamilleCommerce; vacant: boolean; n: number }>();
   for (const c of liste) {
     if (c.statut === "ferme" || c.statut === "autre") continue;
     const q: Pt = [c.lon * kx, c.lat * ky];
-    let meilleur: { k: number; i: number; d: number } | null = null;
+    // Bâtiments voisins et leurs murs (≥ 1,5 m), avec distance et nature.
+    const cands: { k: number; i: number; d: number; n: number }[] = [];
     polys.forEach((p, k) => {
-      const b = boites[k];
-      if (q[0] < b[0] - 20 || q[0] > b[2] + 20 || q[1] < b[1] - 20 || q[1] > b[3] + 20) return;
-      const sens = 1;
+      const b = bPolys[k];
+      if (q[0] < b[0] - 30 || q[0] > b[2] + 30 || q[1] < b[1] - 30 || q[1] > b[3] + 30) return;
       for (let i = 0; i < p.length - 1; i++) {
-        const a = p[i], bb = p[i + 1];
-        const dx = bb[0] - a[0], dy = bb[1] - a[1], L = Math.hypot(dx, dy);
-        if (L < 1.5) continue;
-        const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (L * L)));
-        const d = Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy);
-        if (d > 20 || (meilleur && d >= meilleur.d)) continue;
-        // Points à 1,5 m de part et d'autre du milieu du mur.
-        const m: Pt = [a[0] + dx / 2 + (sens * dy * 1.5) / L, a[1] + dy / 2 - (sens * dx * 1.5) / L];
-        const m2: Pt = [a[0] + dx / 2 - (sens * dy * 1.5) / L, a[1] + dy / 2 + (sens * dx * 1.5) / L];
-        // Mur mitoyen : de part et d'autre, un bâtiment (le sien et le voisin).
-        if (dedans(m, -1) && dedans(m2, -1)) continue;
-        meilleur = { k, i, d };
+        if (Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]) < 1.5) continue;
+        const d = distMur(q, k, i);
+        if (d <= 30) cands.push({ k, i, d, n: -1 });
       }
     });
-    if (!meilleur) continue;
-    const { k, i } = meilleur as { k: number; i: number };
-    const cle = `${k}:${i}`;
+    if (!cands.length) continue;
+    for (const m of cands) m.n = natureMur(m.k, m.i);
+    const contenant = polys.findIndex((p, k) => q[0] >= bPolys[k][0] && q[0] <= bPolys[k][2] && q[1] >= bPolys[k][1] && q[1] <= bPolys[k][3] && dansPoly(q, p));
+    const proche = contenant >= 0 ? contenant : cands.reduce((m, x) => (x.d < m.d ? x : m)).k;
+    const plusProche = (l: typeof cands) => (l.length ? l.reduce((m, x) => (x.d < m.d ? x : m)) : null);
+    const choix =
+      plusProche(cands.filter((m) => m.k === proche && m.n === 2)) ??
+      plusProche(cands.filter((m) => m.n === 2 && m.d <= 15)) ??
+      plusProche(cands.filter((m) => m.n >= 1 && m.d <= 20));
+    if (!choix) continue;
+    const cle = `${choix.k}:${choix.i}`;
     const vacant = c.statut === "vacant";
     const m = murs.get(cle);
     if (m) {
       m.n++;
       if (m.vacant && !vacant) (m.vacant = false), (m.famille = c.famille);
-    } else murs.set(cle, { a: polys[k][i], b: polys[k][i + 1], famille: c.famille, vacant, n: 1 });
+    } else murs.set(cle, { a: polys[choix.k][choix.i], b: polys[choix.k][choix.i + 1], famille: c.famille, vacant, n: 1 });
   }
   let actifM = 0, vacantM = 0;
   const features: GeoJSON.Feature[] = [];

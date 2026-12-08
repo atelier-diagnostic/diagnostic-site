@@ -535,3 +535,84 @@ export function versCsv(liste: (Commerce & { statut: StatutCommerce; note?: stri
     );
   return "﻿" + lignes.join("\n");
 }
+
+// --- Linéaire actif des façades -------------------------------------------------------------
+type Pt = [number, number];
+
+/**
+ * Façades occupées : chaque commerce est rattaché au mur extérieur de bâtiment
+ * le plus proche (à moins de 20 m) — un mur qu'aucun autre bâtiment ne touche,
+ * donc une façade et non un mur mitoyen. Le mur entier est retenu (une travée
+ * de façade ou la façade d'un petit immeuble en centre ancien). Rendu : actif
+ * (couleur de la famille), vacant (gris), avec les longueurs.
+ */
+export function lineaireActif(
+  liste: { famille: FamilleCommerce; statut: StatutCommerce; lon: number; lat: number }[],
+  batiments: { lon: number; lat: number }[][],
+  lat0: number,
+): { geojson: GeoJSON.FeatureCollection; actifM: number; vacantM: number } {
+  const kx = 111_320 * Math.cos((lat0 * Math.PI) / 180), ky = 110_540;
+  const polys = batiments.map((b) => b.map((p) => [p.lon * kx, p.lat * ky] as Pt));
+  const boites = polys.map((p) => {
+    const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  });
+  const dedans = (q: Pt, skip: number) =>
+    polys.some((p, k) => {
+      if (k === skip) return false;
+      const b = boites[k];
+      if (q[0] < b[0] || q[0] > b[2] || q[1] < b[1] || q[1] > b[3]) return false;
+      let c = false;
+      for (let i = 0, j = p.length - 1; i < p.length; j = i++)
+        if (p[i][1] > q[1] !== p[j][1] > q[1] && q[0] < ((p[j][0] - p[i][0]) * (q[1] - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) c = !c;
+      return c;
+    });
+  // Façade : segment (k, i) ; une seule entrée par mur, le premier commerce rattaché donne la couleur.
+  const murs = new Map<string, { a: Pt; b: Pt; famille: FamilleCommerce; vacant: boolean; n: number }>();
+  for (const c of liste) {
+    if (c.statut === "ferme" || c.statut === "autre") continue;
+    const q: Pt = [c.lon * kx, c.lat * ky];
+    let meilleur: { k: number; i: number; d: number } | null = null;
+    polys.forEach((p, k) => {
+      const b = boites[k];
+      if (q[0] < b[0] - 20 || q[0] > b[2] + 20 || q[1] < b[1] - 20 || q[1] > b[3] + 20) return;
+      const sens = 1;
+      for (let i = 0; i < p.length - 1; i++) {
+        const a = p[i], bb = p[i + 1];
+        const dx = bb[0] - a[0], dy = bb[1] - a[1], L = Math.hypot(dx, dy);
+        if (L < 1.5) continue;
+        const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (L * L)));
+        const d = Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy);
+        if (d > 20 || (meilleur && d >= meilleur.d)) continue;
+        // Points à 1,5 m de part et d'autre du milieu du mur.
+        const m: Pt = [a[0] + dx / 2 + (sens * dy * 1.5) / L, a[1] + dy / 2 - (sens * dx * 1.5) / L];
+        const m2: Pt = [a[0] + dx / 2 - (sens * dy * 1.5) / L, a[1] + dy / 2 + (sens * dx * 1.5) / L];
+        // Mur mitoyen : de part et d'autre, un bâtiment (le sien et le voisin).
+        if (dedans(m, -1) && dedans(m2, -1)) continue;
+        meilleur = { k, i, d };
+      }
+    });
+    if (!meilleur) continue;
+    const { k, i } = meilleur as { k: number; i: number };
+    const cle = `${k}:${i}`;
+    const vacant = c.statut === "vacant";
+    const m = murs.get(cle);
+    if (m) {
+      m.n++;
+      if (m.vacant && !vacant) (m.vacant = false), (m.famille = c.famille);
+    } else murs.set(cle, { a: polys[k][i], b: polys[k][i + 1], famille: c.famille, vacant, n: 1 });
+  }
+  let actifM = 0, vacantM = 0;
+  const features: GeoJSON.Feature[] = [];
+  for (const m of murs.values()) {
+    const L = Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1]);
+    if (m.vacant) vacantM += L;
+    else actifM += L;
+    features.push({
+      type: "Feature",
+      properties: { couleur: m.vacant ? "#8e8e93" : FAMILLE[m.famille].couleur, vacant: m.vacant, n: m.n },
+      geometry: { type: "LineString", coordinates: [m.a, m.b].map(([x, y]) => [x / kx, y / ky]) },
+    });
+  }
+  return { geojson: { type: "FeatureCollection", features }, actifM, vacantM };
+}

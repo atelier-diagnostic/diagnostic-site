@@ -56,6 +56,91 @@ export interface OptionsMiseEnPage {
   focale(): number;
   /** Couche de l'atelier d'une couche de style (calques de l'export SVG). */
   calque?(layerId: string): { cle: string; titre: string } | null;
+  /** Index numéroté (commerces) : imprimé sur une page jointe au PDF, pour les numéros visibles sur la planche. */
+  index?(): IndexPlanche | null;
+}
+
+export interface IndexPlanche {
+  titre: string;
+  groupes: { titre: string; couleur: string }[];
+  lignes: { num: number; nom: string; detail: string; couleur: string; groupe: number; lon: number; lat: number }[];
+}
+
+/**
+ * Page d'index jointe au PDF : numéros, pastille, nom et détail, en colonnes,
+ * groupés par famille ; seulement les numéros qui tombent dans le cadre.
+ */
+export function pageIndex(doc: jsPDF, g: ReturnType<typeof gabarit>, r: Reglages, idx: IndexPlanche, cadre: { cx: number; cy: number; larg: number; haut: number }, site: string): number {
+  const dedans = idx.lignes.filter((l) => {
+    const [x, y] = ll2merc(l.lon, l.lat);
+    return Math.abs(x - cadre.cx) <= cadre.larg / 2 && Math.abs(y - cadre.cy) <= cadre.haut / 2;
+  });
+  if (!dedans.length) return 0;
+  const f = Math.max(1, Math.min(g.w, g.h) / 210);
+  doc.addPage([g.w, g.h], g.w > g.h ? "landscape" : "portrait");
+  const m = g.marge;
+  doc.setTextColor(29, 29, 31);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14 * f);
+  doc.text(idx.titre, m, m + 5 * f);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8 * f);
+  doc.setTextColor(110, 110, 115);
+  doc.text(`${r.titre || site} · ${dedans.length} numéro${dedans.length > 1 ? "s" : ""} visibles sur la planche`, m, m + 10 * f);
+  const haut = 3.9 * f; // hauteur de ligne
+  const colW = 62 * f;
+  const nCol = Math.max(1, Math.floor((g.w - 2 * m + 6 * f) / colW));
+  const y0 = m + 17 * f, yMax = g.h - m;
+  let col = 0, y = y0;
+  const suivante = () => {
+    col++;
+    y = y0;
+    if (col >= nCol) {
+      doc.addPage([g.w, g.h], g.w > g.h ? "landscape" : "portrait");
+      col = 0;
+    }
+  };
+  const hex = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
+  const couper = (t: string, w: number) => {
+    let s = t;
+    while (s.length > 3 && doc.getTextWidth(s) > w) s = s.slice(0, -2);
+    return s === t ? t : s.trimEnd() + "…";
+  };
+  idx.groupes.forEach((gr, k) => {
+    const lignes = dedans.filter((l) => l.groupe === k);
+    if (!lignes.length) return;
+    if (y + haut * 2.4 > yMax) suivante();
+    const x = m + col * colW;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8 * f);
+    doc.setTextColor(...hex(gr.couleur));
+    doc.text(gr.titre, x, y);
+    y += haut * 1.15;
+    doc.setFont("helvetica", "normal");
+    for (const l of lignes) {
+      if (y + haut > yMax) suivante();
+      const xx = m + col * colW;
+      doc.setFillColor(...hex(l.couleur));
+      const rr = (l.num >= 100 ? 1.75 : 1.5) * f;
+      doc.circle(xx + 1.75 * f, y - 1.05 * f, rr, "F");
+      doc.setFontSize((l.num >= 100 ? 5 : 6.2) * f);
+      doc.setTextColor(255, 255, 255);
+      doc.text(String(l.num), xx + 1.75 * f, y - 0.45 * f, { align: "center" });
+      doc.setFontSize(7.4 * f);
+      doc.setTextColor(29, 29, 31);
+      const xNom = xx + 4.6 * f, largeur = colW - 6.5 * f;
+      const nom = couper(l.nom, largeur);
+      const wNom = doc.getTextWidth(nom);
+      doc.text(nom, xNom, y);
+      doc.setFontSize(6.4 * f);
+      doc.setTextColor(120, 120, 125);
+      const reste = largeur - wNom - 1.5 * f;
+      if (l.detail && reste > 10 * f) doc.text(couper(l.detail, reste), xNom + wNom + 1.5 * f, y);
+      y += haut;
+    }
+    y += haut * 0.5;
+  });
+  return dedans.length;
 }
 
 /** Caméra d'une planche en perspective, pour l'habillage. */
@@ -1004,6 +1089,9 @@ export function brancherMiseEnPage(o: OptionsMiseEnPage): void {
             doc.addImage(img.toDataURL("image/jpeg", 0.9), "JPEG", g.marge + x / pxParMm, g.marge + y / pxParMm, img.width / pxParMm, img.height / pxParMm, undefined, "FAST");
           }, (f, t) => (etat.textContent = `Rendu de la carte : ${f}/${t}…`));
         habillagePdf(doc, r, g, e.solW, legende, site, lat, cam);
+        // Index des numéros (commerces) : page jointe, plan seulement (pas la vue 3D).
+        const idx = !cam ? o.index?.() : null;
+        if (idx) pageIndex(doc, g, r, idx, e, site);
         doc.save(nomFichier("pdf"));
       } else {
         const c = document.createElement("canvas");

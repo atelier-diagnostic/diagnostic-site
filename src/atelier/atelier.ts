@@ -44,7 +44,7 @@ import { creerCoucheCanopee3D } from "./canopee3d";
 import { creerCoucheBati3D, type BilanBati3D } from "./bati3d";
 import { creerCoucheContours3D } from "./contours3d";
 import {
-  appliquerReleve, chargerCommerces, ecrireReleve, FAMILLE, FAMILLES_COMMERCE, lireReleve, STATUTS, versCsv,
+  appliquerReleve, chargerCommerces, lineaireActif, ecrireReleve, FAMILLE, FAMILLES_COMMERCE, lireReleve, STATUTS, versCsv,
   type Commerce, type FamilleCommerce, type Releve, type StatutCommerce,
 } from "./commerces";
 import { pointInPolygon } from "../core/geo";
@@ -187,6 +187,13 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   let mode3d = false;
   /** Volumes du bâti en 3D : extrudés (hauteur BD TOPO, toit plat) ou mesurés (LiDAR HD : toits, pentes, décrochés). */
   let batiRendu: "extrude" | "lidar" | "plans" = "extrude";
+  /** Emprises du bâti en plan : BD TOPO (hauteurs, usages) ou plan cadastral (aligné sur les parcelles). */
+  let empriseBati: "bdtopo" | "cadastre" = "bdtopo";
+  try {
+    if (localStorage.getItem("atelier:emprise-bati") === "cadastre") empriseBati = "cadastre";
+  } catch {
+    /* rien */
+  }
   try {
     const r = localStorage.getItem("atelier:bati-rendu");
     if (r === "lidar" || r === "plans") batiRendu = r;
@@ -384,6 +391,10 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
               <button type="button" data-bati-rendu="extrude" aria-pressed="${batiRendu === "extrude"}">Extrudés</button>
               <button type="button" data-bati-rendu="lidar" aria-pressed="${batiRendu === "lidar"}" title="Dessus du LiDAR pixel par pixel">LiDAR brut</button>
               <button type="button" data-bati-rendu="plans" aria-pressed="${batiRendu === "plans"}" title="Toits reconstruits en pans plans à partir du LiDAR (façon LoD2)">Pans plans</button>
+            </div>
+            <div class="segmented seg-sm" role="group" aria-label="Emprises du bâti en plan" title="En plan : emprises BD TOPO (porteuses des hauteurs et des usages) ou emprises du plan cadastral, exactement calées sur les parcelles (à partir du zoom 17, teinte neutre). Les deux sources diffèrent souvent d'un demi-mètre à deux mètres.">
+              <button type="button" data-emprise-bati="bdtopo" aria-pressed="${empriseBati === "bdtopo"}">Emprises BD TOPO</button>
+              <button type="button" data-emprise-bati="cadastre" aria-pressed="${empriseBati === "cadastre"}">Emprises du cadastre</button>
             </div>
             <div class="at-legende" data-legende-bati></div>
             <p class="at-note" data-bati-source></p>
@@ -583,6 +594,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         "perimetre-selection": vecteur(),
         tc: vecteur(),
         commerces: vecteur(),
+        lineaire: vecteur(),
         carroyage: vecteur(),
         courbes: vecteur(),
         isochrones: vecteur(),
@@ -680,6 +692,15 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           paint: { "text-color": "#46464a", "text-halo-color": "rgba(255,255,255,0.85)", "text-halo-width": 1 },
         },
         { id: "bati-2d", type: "fill", source: "bati", paint: { "fill-color": NEUTRE, "fill-opacity": 1, "fill-outline-color": "rgba(60,60,60,0.45)" } },
+        {
+          id: "bati-cadastre",
+          type: "fill",
+          source: "pci",
+          "source-layer": "batiment",
+          minzoom: 17,
+          layout: { visibility: "none" },
+          paint: { "fill-color": NEUTRE, "fill-opacity": 1, "fill-outline-color": "rgba(60,60,60,0.45)" },
+        },
         {
           id: "bati-3d",
           type: "fill-extrusion",
@@ -795,6 +816,22 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
             "text-allow-overlap": false,
           },
           paint: { "text-color": "#3a3a3c", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.2 },
+        },
+        {
+          id: "lineaire-actif",
+          type: "line",
+          source: "lineaire",
+          filter: ["!", ["get", "vacant"]],
+          layout: { visibility: "none", "line-cap": "butt", "line-join": "miter" },
+          paint: { "line-color": ["get", "couleur"], "line-width": ["interpolate", ["linear"], ["zoom"], 15, 2.5, 18, 6, 20, 9] },
+        },
+        {
+          id: "lineaire-vacant",
+          type: "line",
+          source: "lineaire",
+          filter: ["get", "vacant"],
+          layout: { visibility: "none", "line-cap": "butt" },
+          paint: { "line-color": "#8e8e93", "line-width": ["interpolate", ["linear"], ["zoom"], 15, 2.5, 18, 6, 20, 9], "line-dasharray": [1.2, 0.8] },
         },
         {
           id: "commerces-icones",
@@ -960,7 +997,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   function couchesMap(id: string): string[] {
     if (id === "fond") return [];
     if (id === "cadastre") return ["cadastre-aplat", "cadastre", "cadastre-numeros"];
-    if (id === "bati") return ["bati-2d", "bati-3d", "bati-contours-3d", "bati-lidar-3d"];
+    if (id === "bati") return ["bati-2d", "bati-cadastre", "bati-3d", "bati-contours-3d", "bati-lidar-3d"];
     if (id === "arbres") return ["arbres", "arbres-3d", "canopee-3d"];
     if (id === "repere") return [];
     if (id === "course") return ["course-3d"];
@@ -969,6 +1006,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (id === "equipements") return ["equipements"];
     if (id === "tc") return ["tc-lignes", "tc-refs", "tc-arrets", "tc-noms"];
     if (id === "commerces") return ["commerces-icones", "commerces-etiquettes"];
+    if (id === "lineaire") return ["lineaire-actif", "lineaire-vacant"];
     if (id === "patrimoine-mh") return ["patrimoine-abords", "patrimoine-mh", "patrimoine-noms"];
     if (id === "patrimoine-sites") return ["patrimoine-sites", "patrimoine-sites-ligne"];
     if (id === "patrimoine-spr") return ["patrimoine-spr", "patrimoine-spr-ligne"];
@@ -1005,6 +1043,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       if (!layer) continue;
       let visible = e.actif;
       if (lid === "bati-2d") visible = e.actif && !mode3d;
+      if (lid === "bati-cadastre") visible = e.actif && !mode3d && empriseBati === "cadastre";
       if (lid === "bati-3d") visible = e.actif && mode3d && batiRendu === "extrude";
       if (lid === "bati-contours-3d") visible = e.actif && mode3d && batiRendu === "extrude";
       if (lid === "bati-lidar-3d") visible = e.actif && mode3d && batiRendu !== "extrude";
@@ -1056,6 +1095,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (id === "equipements" && e.actif) void dessinerEquipements();
     if (id === "tc" && e.actif) void dessinerTransports();
     if (id === "commerces" && e.actif) void dessinerCommerces();
+    if (id === "lineaire" && e.actif) void dessinerLineaire();
     if (id === "lst" && e.actif) void chargerLst();
     if (id === "esquisse") placerCoucheEsquisse();
     if (id.startsWith("patrimoine-") && e.actif) void dessinerPatrimoine();
@@ -1186,6 +1226,25 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       appliquer("bati");
     }
   }
+  /** Emprises du cadastre : elles remplacent celles de la BD TOPO dès le zoom 17 (où le cadastre a ses bâtiments). */
+  function appliquerEmpriseBati(): void {
+    map.setLayerZoomRange("bati-2d", 0, empriseBati === "cadastre" ? 17 : 24);
+    appliquer("bati");
+  }
+  root.querySelectorAll<HTMLButtonElement>("[data-emprise-bati]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      empriseBati = b.dataset.empriseBati as typeof empriseBati;
+      root.querySelectorAll("[data-emprise-bati]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      try {
+        localStorage.setItem("atelier:emprise-bati", empriseBati);
+      } catch {
+        /* rien */
+      }
+      await pret;
+      appliquerEmpriseBati();
+    }),
+  );
+  void pret.then(() => empriseBati === "cadastre" && appliquerEmpriseBati());
   root.querySelectorAll<HTMLButtonElement>("[data-bati-rendu]").forEach((b) =>
     b.addEventListener("click", async () => {
       batiRendu = b.dataset.batiRendu as typeof batiRendu;
@@ -3214,6 +3273,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       })),
     });
     majPanneauCommerces();
+    majLineaire();
   }
   function dansRayon(c: { lat: number; lon: number }): boolean {
     if (!site) return true;
@@ -3249,7 +3309,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   }
 
   async function dessinerCommerces(): Promise<void> {
-    if (!site || !etat.get("commerces")!.actif || commercesPour === site) return;
+    if (!site || !(etat.get("commerces")!.actif || etat.get("lineaire")!.actif) || commercesPour === site) return;
     const ctx = site;
     commercesPour = ctx;
     await pret;
@@ -3397,6 +3457,29 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   q<HTMLButtonElement>('[data-com-action="csv"]').addEventListener("click", () => exportCommerces("csv"));
   q<HTMLButtonElement>('[data-com-action="geojson"]').addEventListener("click", () => exportCommerces("geojson"));
 
+  // Linéaire actif : façades occupées, à partir des commerces (relevé compris) et du bâti BD TOPO.
+  async function dessinerLineaire(): Promise<void> {
+    if (!site || !etat.get("lineaire")!.actif) return;
+    if (!batiComplet || batiComplet.ctx !== site) {
+      etatCouche("lineaire", "Chargement des bâtiments…");
+      await chargerCouche("bati");
+    }
+    if (commercesPour !== site) await dessinerCommerces();
+    majLineaire();
+  }
+  function majLineaire(): void {
+    if (!site || !etat.get("lineaire")!.actif || !dernierBatiData || !commercesAffiches.length) return;
+    const r = lineaireActif(commercesAffiches, dernierBatiData.buildings.map((b) => b.polygon), site.lat);
+    (map.getSource("lineaire") as maplibregl.GeoJSONSource | undefined)?.setData(r.geojson);
+    const fr0 = (v: number) => Math.round(v).toLocaleString("fr-FR");
+    etatCouche(
+      "lineaire",
+      `Façades actives : ${fr0(r.actifM)} m` +
+        (r.vacantM ? ` · vacantes : ${fr0(r.vacantM)} m (${Math.round((r.vacantM / (r.actifM + r.vacantM)) * 100)} % du linéaire commercial)` : "") +
+        (commercesAffiches.some((c) => c.statut === "averifier") ? ". Points non encore vérifiés compris." : "."),
+    );
+  }
+
   // --- Données dépendant du site ---------------------------------------------------
   const charge = new Set<string>();
   function etatCouche(id: string, texte: string): void {
@@ -3444,6 +3527,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     demanderOmbres();
     demanderCumul();
     majPanneauMaquette();
+    majLineaire();
   }
   /** Un bâtiment est sous la maquette si son centre (moyenne des sommets) est dans l'emprise. */
   function sousMaquette(poly: { lat: number; lon: number }[], zone: { lat: number; lon: number }[]): boolean {
@@ -3678,6 +3762,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (etat.get("equipements")!.actif) void dessinerEquipements();
     if (etat.get("tc")!.actif) void dessinerTransports();
     if (etat.get("commerces")!.actif) void dessinerCommerces();
+    if (etat.get("lineaire")!.actif) void dessinerLineaire();
     if (etat.get("lst")!.actif) void chargerLst();
     if (["patrimoine-mh", "patrimoine-sites", "patrimoine-spr"].some((c) => etat.get(c)!.actif)) void dessinerPatrimoine();
   }
@@ -3762,6 +3847,23 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       if (c.id === "cadastre" && lid === "cadastre-aplat") return { cle: "cadastre-aplat", titre: "Cadastre — aplat des parcelles" };
       return { cle: c.id, titre: c.id === "cosia" ? `CoSIA ${millesime}` : c.titre };
     },
+    index: () => {
+      if (!etat.get("commerces")!.actif || etiquettesCommerces !== "numeros" || !commercesAffiches.length) return null;
+      const familles = FAMILLES_COMMERCE.filter((f) => commercesAffiches.some((c) => c.famille === f.id));
+      return {
+        titre: "Commerces et services en rez-de-chaussée — index",
+        groupes: familles.map((f) => ({ titre: f.libelle, couleur: f.couleur })),
+        lignes: commercesAffiches.map((c) => ({
+          num: c.num,
+          nom: c.nom || "Sans nom",
+          detail: c.statut === "vacant" ? "local vacant" : c.statut === "ferme" ? "fermé" : c.statut === "autre" ? "autre activité" : c.activite,
+          couleur: c.statut === "vacant" || c.statut === "ferme" || c.statut === "autre" ? "#8e8e93" : FAMILLE[c.famille].couleur,
+          groupe: familles.findIndex((f) => f.id === c.famille),
+          lon: c.lon,
+          lat: c.lat,
+        })),
+      };
+    },
     legende: () => {
       const items: ElementLegende[] = [];
       for (const c of COUCHES) {
@@ -3797,6 +3899,10 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           const presentes = FAMILLES_COMMERCE.filter((f) => commercesAffiches.some((x) => x.famille === f.id && x.statut !== "vacant" && x.statut !== "ferme"));
           it.pastilles = presentes.map((f) => ({ couleur: f.couleur, libelle: f.libelle.toLowerCase() }));
           if (commercesAffiches.some((x) => x.statut === "vacant")) it.pastilles.push({ couleur: "#9a9a9e", libelle: "local vacant" });
+        }
+        if (c.id === "lineaire") {
+          it.pastilles = [{ couleur: "#1d1d1f", libelle: "façade active (couleur de la famille du commerce)" }];
+          if (commercesAffiches.some((x) => x.statut === "vacant")) it.pastilles.push({ couleur: "#8e8e93", libelle: "façade vacante" });
         }
         if (c.id === "tc") it.pastilles = tcModes.map((m) => ({ couleur: COULEURS_MODES[m], libelle: `${LIBELLES_MODES[m]} (lignes et arrêts)` }));
         if (c.id === "lst" && lstInfo) {

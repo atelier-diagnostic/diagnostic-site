@@ -2,7 +2,7 @@
 // (Open-Meteo), et piézométrie de la nappe la plus proche (Hub'Eau). Chaque
 // source est indépendante ; si l'une échoue, le module dégrade proprement
 // (voir compute.ts).
-import { fetchJson } from "../../api/client";
+import { fetchJson, coordMeteo } from "../../api/client";
 import { OVERPASS, OPEN_METEO, hubeauStations, hubeauDerniereMesure } from "../../api/endpoints";
 import { bboxAroundMeters, distanceMeters } from "../../core/geo";
 import { fetchBdTopoBuildings } from "../../core/bdtopo-buildings";
@@ -78,7 +78,7 @@ async function fetchOsmBuildingPolygons(ctx: SiteContext): Promise<LatLon[][]> {
 
 async function fetchPrecip(ctx: SiteContext): Promise<{ monthly: number[]; annual: number }> {
   const url =
-    `${OPEN_METEO.archive}?latitude=${ctx.lat}&longitude=${ctx.lon}` +
+    `${OPEN_METEO.archive}?latitude=${coordMeteo(ctx.lat)}&longitude=${coordMeteo(ctx.lon)}` +
     `&start_date=1991-01-01&end_date=2020-12-31` +
     `&daily=precipitation_sum&timezone=${encodeURIComponent(ctx.timezone)}`;
 

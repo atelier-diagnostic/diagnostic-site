@@ -1,7 +1,7 @@
 // Récupération des données climat via Open-Meteo (archive ERA5 pour la
 // référence, Climate API/CMIP6 pour les projections).
 // Période normale de référence : 1991-2020 (standard OMM).
-import { fetchJson } from "../../api/client";
+import { fetchJson, coordMeteo } from "../../api/client";
 import { OPEN_METEO } from "../../api/endpoints";
 import type { SiteContext } from "../../core/types";
 import type { DailyTemperatureBlock } from "./compute";
@@ -33,7 +33,7 @@ export async function fetchClimat(ctx: SiteContext): Promise<ClimatRaw> {
   ].join(",");
 
   const url =
-    `${OPEN_METEO.archive}?latitude=${ctx.lat}&longitude=${ctx.lon}` +
+    `${OPEN_METEO.archive}?latitude=${coordMeteo(ctx.lat)}&longitude=${coordMeteo(ctx.lon)}` +
     `&start_date=${NORMAL_START}&end_date=${NORMAL_END}` +
     `&daily=${daily}&timezone=${encodeURIComponent(ctx.timezone)}`;
 
@@ -86,7 +86,7 @@ async function fetchProjectionModel(
   // retenus (tableau Open-Meteo, vérifié le 26/11/2026).
   const daily = "temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum";
   const url =
-    `${OPEN_METEO.climate}?latitude=${ctx.lat}&longitude=${ctx.lon}` +
+    `${OPEN_METEO.climate}?latitude=${coordMeteo(ctx.lat)}&longitude=${coordMeteo(ctx.lon)}` +
     `&start_date=${window.start}&end_date=${window.end}` +
     `&models=${model}&daily=${daily}`;
 
@@ -196,7 +196,7 @@ export async function fetchObserve(
   ctx: Pick<SiteContext, "lat" | "lon" | "timezone">,
 ): Promise<{ time: string[]; temperature_2m_mean: number[] } | null> {
   const url =
-    `${OPEN_METEO.archive}?latitude=${ctx.lat}&longitude=${ctx.lon}` +
+    `${OPEN_METEO.archive}?latitude=${coordMeteo(ctx.lat)}&longitude=${coordMeteo(ctx.lon)}` +
     `&start_date=1950-01-01&end_date=2025-12-31&daily=temperature_2m_mean` +
     `&timezone=${encodeURIComponent(ctx.timezone)}`;
   try {
@@ -223,7 +223,7 @@ export async function fetchUtciHoraire(
 ): Promise<import("./utci").HorairesUtci | null> {
   const vars = "temperature_2m,relative_humidity_2m,wind_speed_10m,shortwave_radiation,diffuse_radiation,direct_normal_irradiance";
   const url =
-    `${OPEN_METEO.archive}?latitude=${ctx.lat}&longitude=${ctx.lon}` +
+    `${OPEN_METEO.archive}?latitude=${coordMeteo(ctx.lat)}&longitude=${coordMeteo(ctx.lon)}` +
     `&start_date=2016-01-01&end_date=2025-12-31&hourly=${vars}&wind_speed_unit=ms` +
     `&timezone=${encodeURIComponent(ctx.timezone)}`;
   try {

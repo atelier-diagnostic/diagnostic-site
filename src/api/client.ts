@@ -15,6 +15,8 @@ export class ApiError extends Error {
     message: string,
     readonly status?: number,
     readonly url?: string,
+    /** Motif renvoyé par le serveur (Open-Meteo : « Minutely API request limit exceeded… »). */
+    readonly raison?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -54,6 +56,14 @@ async function once<T>(url: string, timeoutMs: number, outer?: AbortSignal, rech
       if (res.status === 400 && /data\.geopf\.fr\/wfs/.test(url)) {
         const texte = await res.text().catch(() => "");
         if (/obtain connection|Timeout waiting/i.test(texte)) throw new ApiError(`IGN saturé sur ${url}`, 503, url);
+      }
+      if (res.status === 429) {
+        const texte = await res.text().catch(() => "");
+        let raison = texte;
+        try {
+          raison = (JSON.parse(texte) as { reason?: string }).reason ?? texte;
+        } catch { /* corps non JSON */ }
+        throw new ApiError(`HTTP 429 sur ${url}`, 429, url, raison.slice(0, 200));
       }
       throw new ApiError(`HTTP ${res.status} sur ${url}`, res.status, url);
     }
@@ -96,13 +106,75 @@ export async function fetchJson<T>(url: string, opts: FetchJsonOptions): Promise
   // longtemps pour que la minute suivante soit libre (requêtes climat lourdes).
   const isOpenMeteo = /^https:\/\/[a-z-]+\.open-meteo\.com\//.test(url);
   const isClimateApi = url.startsWith("https://climate-api.open-meteo.com/");
+  // Requête identique déjà en cours (deux modules, deux onglets de l'atelier) : on la partage.
+  const enCours = isOpenMeteo ? openMeteoEnCours.get(url) : undefined;
+  if (enCours) return enCours as Promise<T>;
   const data = isOpenMeteo
-    ? await openMeteoLimit(() =>
-        withRetries<T>(url, Math.max(retries, isClimateApi ? 4 : 3), timeoutMs, isClimateApi ? 25_000 : 10_000),
-      )
+    ? await partager(url, () => openMeteoLimit(() => withOpenMeteo<T>(url, timeoutMs, isClimateApi)))
     : await withRetries<T>(url, retries, timeoutMs);
   await cacheSet(key, data, ttl);
   return data;
+}
+
+// --- Open-Meteo ---------------------------------------------------------------
+// Le service gratuit compte un « poids » par requête (années × variables) avec des
+// plafonds par minute, par heure et par jour. Après un refus à la minute, il faut
+// attendre la minute suivante : on met toute la file en pause ~1 min puis on
+// retente. Un refus horaire ou journalier ne se résorbe pas en retentant : on
+// l'annonce clairement, et les requêtes suivantes échouent tout de suite.
+const openMeteoEnCours = new Map<string, Promise<unknown>>();
+let openMeteoBloqueJusqua = 0;
+let openMeteoMotif = "";
+
+async function partager<T>(url: string, f: () => Promise<T>): Promise<T> {
+  const p = f();
+  openMeteoEnCours.set(url, p);
+  try {
+    return await p;
+  } finally {
+    openMeteoEnCours.delete(url);
+  }
+}
+
+async function withOpenMeteo<T>(url: string, timeoutMs: number, lourd: boolean): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    if (Date.now() < openMeteoBloqueJusqua) throw quotaOpenMeteo(url);
+    try {
+      return await once<T>(url, timeoutMs, undefined, attempt > 1);
+    } catch (err) {
+      lastErr = err;
+      if (!(err instanceof ApiError)) {
+        if (attempt < 3) { await sleep(800 * attempt); continue; }
+        break;
+      }
+      if (err.status === 429) {
+        const motif = err.raison ?? "";
+        if (/hourly|daily|monthly/i.test(motif)) {
+          const heure = /hourly/i.test(motif);
+          openMeteoBloqueJusqua = Date.now() + (heure ? 60 : 6 * 60) * 60_000;
+          openMeteoMotif = heure ? "horaire" : "journalier";
+          throw quotaOpenMeteo(url);
+        }
+        // Plafond à la minute (ou motif inconnu) : on laisse passer la minute.
+        if (attempt < 5) { await sleep((lourd ? 65_000 : 61_000) + Math.random() * 2000); continue; }
+        break;
+      }
+      if (err.status && err.status < 500) break;
+      if (attempt < 3) { await sleep(800 * attempt); continue; }
+      break;
+    }
+  }
+  throw toApiError(lastErr, url);
+}
+
+function quotaOpenMeteo(url: string): ApiError {
+  const reprise = new Date(openMeteoBloqueJusqua).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  return new ApiError(
+    `Quota ${openMeteoMotif} gratuit d'Open-Meteo atteint : réessayer après ${reprise}. Les données déjà chargées restent en cache.`,
+    429,
+    url,
+  );
 }
 
 /** `backoff429Ms` : attente de base après un refus « trop de requêtes ». */
@@ -206,6 +278,16 @@ const overpassLimit = createLimiter(2);
 /** Open-Meteo pondère les requêtes longues (10 à 30 ans de données) et répond
  * 429 quand Climat, Vent et Eau l'appellent ensemble : une requête à la fois. */
 const openMeteoLimit = createLimiter(1);
+
+/**
+ * Coordonnées d'une requête météo, ramenées sur une grille de 0,02° (~2 km).
+ * Les données Open-Meteo (ERA5, ERA5-Land, modèles climatiques) ont une maille
+ * de 9 à 50 km : deux adresses voisines donnent la même série, et partager le
+ * cache épargne le quota gratuit, vite épuisé par les longues séries.
+ */
+export function coordMeteo(v: number): number {
+  return Math.round(v * 50) / 50;
+}
 
 /** Arrondit les coordonnées pour stabiliser les clés de cache (~110 m). */
 export function roundCoord(v: number, decimals = 3): number {

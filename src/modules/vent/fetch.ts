@@ -3,7 +3,7 @@
 // sens qu'en horaire, et 30 ans d'horaire = ~260k points/variable, trop lourd
 // à télécharger/cacher pour une simple rose des vents. 10 ans est un
 // compromis raisonnable (documenté dans l'export, pas caché).
-import { fetchJson } from "../../api/client";
+import { fetchJson, coordMeteo } from "../../api/client";
 import { OPEN_METEO } from "../../api/endpoints";
 import type { SiteContext } from "../../core/types";
 
@@ -28,7 +28,7 @@ export async function fetchVent(ctx: SiteContext): Promise<VentRaw> {
   const fmt = (d: Date) => d.toISOString().slice(0, 10);
 
   const url =
-    `${OPEN_METEO.archive}?latitude=${ctx.lat}&longitude=${ctx.lon}` +
+    `${OPEN_METEO.archive}?latitude=${coordMeteo(ctx.lat)}&longitude=${coordMeteo(ctx.lon)}` +
     `&start_date=${fmt(start)}&end_date=${fmt(end)}` +
     `&hourly=winddirection_10m,windspeed_10m` +
     `&daily=wind_gusts_10m_max` +

@@ -308,6 +308,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
               <div class="at-esq-actions">
                 <button type="button" class="at-bouton" data-com-action="ajouter" aria-pressed="false" title="Cliquez ensuite sur la carte l'emplacement du commerce absent des bases">Ajouter un commerce</button>
                 <button type="button" class="at-bouton" data-com-action="csv">Exporter CSV</button>
+                <button type="button" class="at-bouton" data-com-action="synthese" title="Tableau par famille : nombre, part, vacance (CSV pour Excel)">Synthèse CSV</button>
                 <button type="button" class="at-bouton" data-com-action="geojson">GeoJSON</button>
               </div>
               <details class="at-com-liste" data-com-liste hidden><summary>Liste numérotée</summary><ol></ol></details>
@@ -3305,6 +3306,23 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     return d <= (site.radiusM ?? 300) * 1.05;
   }
 
+  /** Synthèse par famille (activités, hors vacants, fermés et autres activités), vacance et relevé. */
+  function syntheseCommerces() {
+    const actifs = commercesAffiches.filter((c) => c.statut !== "vacant" && c.statut !== "ferme" && c.statut !== "autre");
+    const vacants = commercesAffiches.filter((c) => c.statut === "vacant").length;
+    const familles = FAMILLES_COMMERCE.map((f) => {
+      const n = actifs.filter((c) => c.famille === f.id).length;
+      return { famille: f, n, pct: Math.round((n / Math.max(1, actifs.length)) * 100) };
+    }).filter((x) => x.n);
+    return {
+      familles,
+      actifs: actifs.length,
+      vacants,
+      tauxVacance: actifs.length + vacants ? Math.round((vacants / (actifs.length + vacants)) * 100) : 0,
+      verifies: commercesAffiches.filter((c) => c.statut !== "averifier").length,
+      total: commercesAffiches.length,
+    };
+  }
   function majPanneauCommerces(): void {
     const actifs = commercesAffiches.filter((c) => c.statut !== "vacant" && c.statut !== "ferme" && c.statut !== "autre");
     const vacants = commercesAffiches.filter((c) => c.statut === "vacant").length;
@@ -3491,6 +3509,20 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   };
   q<HTMLButtonElement>('[data-com-action="csv"]').addEventListener("click", () => exportCommerces("csv"));
   q<HTMLButtonElement>('[data-com-action="geojson"]').addEventListener("click", () => exportCommerces("geojson"));
+  q<HTMLButtonElement>('[data-com-action="synthese"]').addEventListener("click", () => {
+    if (!commercesAffiches.length) return;
+    const sy = syntheseCommerces();
+    const l = [
+      `Commerces et services en rez-de-chaussée — ${site?.label ?? ""} — rayon ${site?.radiusM ?? ""} m — ${today()}`,
+      "Famille;Nombre;Part des activités (%)",
+      ...sy.familles.map((x) => `${x.famille.libelle};${x.n};${x.pct}`),
+      `Activités;${sy.actifs};100`,
+      `Locaux vacants;${sy.vacants};${sy.tauxVacance} (des locaux commerciaux)`,
+      `Relevé de terrain;${sy.verifies} / ${sy.total} points vérifiés;`,
+      "Sources : Sirene (INSEE, API Recherche d'entreprises) × OpenStreetMap ; relevé de terrain",
+    ];
+    telecharger(new Blob(["\ufeff" + l.join("\n")], { type: "text/csv;charset=utf-8" }), `commerces-synthese-${today()}.csv`);
+  });
 
   // Linéaire actif : façades occupées, à partir des commerces (relevé compris) et du bâti BD TOPO.
   /** Parcelles du site : l'espace public est ce qu'elles ne couvrent pas (façades sur rue). */
@@ -3902,6 +3934,17 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       return {
         titre: "Commerces et services en rez-de-chaussée — index",
         groupes: familles.map((f) => ({ titre: f.libelle, couleur: f.couleur, picto: pictoCommerce(f, "a", 6).toDataURL("image/png") })),
+        synthese: (() => {
+          const sy = syntheseCommerces();
+          return {
+            lignes: sy.familles.map((x) => ({ libelle: x.famille.libelle, n: x.n, pct: x.pct, couleur: x.famille.couleur })),
+            pied: [
+              `${sy.actifs} activités dans le rayon de ${site?.radiusM ?? "?"} m`,
+              sy.vacants ? `${sy.vacants} local${sy.vacants > 1 ? "ux" : ""} vacant${sy.vacants > 1 ? "s" : ""} (${sy.tauxVacance} %)` : "",
+              `Relevé : ${sy.verifies} / ${sy.total} points vérifiés`,
+            ].filter(Boolean),
+          };
+        })(),
         lignes: commercesAffiches.map((c) => ({
           num: c.num,
           nom: c.nom || "Sans nom",

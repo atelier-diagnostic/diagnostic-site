@@ -840,7 +840,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           layout: {
             visibility: "none",
             "icon-image": ["get", "icone"],
-            "icon-size": ["interpolate", ["linear"], ["zoom"], 14, 0.5, 16, 0.7, 18, 1],
+            "icon-size": ["interpolate", ["linear"], ["zoom"], 14, 0.7, 16, 0.95, 18, 1.3, 20, 1.5],
             "icon-allow-overlap": true,
             "icon-ignore-placement": true,
             "symbol-sort-key": ["get", "num"],
@@ -854,7 +854,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           layout: { visibility: "none", "circle-sort-key": ["get", "num"] },
           paint: {
             "circle-color": ["get", "couleur"],
-            "circle-radius": ["interpolate", ["linear"], ["zoom"], 14, 5, 16, 7.5, 18, 10],
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], 14, 6.5, 16, 9, 18, 12, 20, 14],
             "circle-stroke-color": "#ffffff",
             "circle-stroke-width": 1.2,
           },
@@ -3455,9 +3455,9 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     const num = etiquettesCommerces === "numeros";
     const L = "commerces-etiquettes";
     map.setLayoutProperty(L, "text-font", [num ? "Source Sans Pro Bold" : "Source Sans Pro Regular"]);
-    map.setLayoutProperty(L, "text-size", num ? ["interpolate", ["linear"], ["zoom"], 14, 6.5, 16, 9, 18, 11.5] : 10.5);
+    map.setLayoutProperty(L, "text-size", num ? ["interpolate", ["linear"], ["zoom"], 14, 7.5, 16, 10, 18, 13, 20, 15] : 11);
     map.setLayoutProperty(L, "text-variable-anchor", num ? ["center"] : ["left", "right", "top", "bottom"]);
-    map.setLayoutProperty(L, "text-radial-offset", num ? 0 : 1.1);
+    map.setLayoutProperty(L, "text-radial-offset", num ? 0 : 1.4);
     map.setLayoutProperty(L, "text-allow-overlap", num);
     map.setLayoutProperty(L, "text-ignore-placement", num);
     map.setPaintProperty(L, "text-color", num ? "#ffffff" : "#1d1d1f");

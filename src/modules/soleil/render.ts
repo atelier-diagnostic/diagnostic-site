@@ -3,7 +3,7 @@ import { Chart } from "chart.js/auto";
 import type { ChartConfiguration } from "chart.js";
 import type { SoleilResult } from "./compute";
 import { DEFAULT_HEIGHT_M, svfLabel } from "./compute";
-import { masqueSolaireConfig, ensoleillementConfig, pvConfig } from "./charts";
+import { masqueSolaireConfig, ensoleillementConfig, pvConfig, diagrammePolaireConfig } from "./charts";
 import { mountHeliodon, type HeliodonHandle } from "./heliodon3d";
 import type { SiteContext } from "../../core/types";
 import { BUILDING_SOURCE_LABEL } from "../../core/buildings";
@@ -58,6 +58,13 @@ export function renderSoleil(el: HTMLElement, r: SoleilResult, ctx: SiteContext)
     <h3 class="module-subtitle">Diagramme de masques</h3>
     <div class="chart-box"><canvas data-chart="masque"></canvas></div>
 
+    <h3 class="module-subtitle">Diagramme solaire (vue du ciel)</h3>
+    <div class="chart-box chart-box-carre"><canvas data-chart="polaire"></canvas></div>
+    <p class="module-note">Le ciel vu depuis le site : zénith au centre, horizon sur le cercle, Nord en haut
+    (projection stéréographique). Cercles tous les 10° de hauteur, heures solaires en pointillés.
+    Les courses du soleil y restent continues, y compris entre les tropiques où le soleil passe au nord
+    une partie de l'année.</p>
+
     <h3 class="module-subtitle">Durée d'ensoleillement mensuelle</h3>
     <div class="chart-box"><canvas data-chart="ensoleillement"></canvas></div>
 
@@ -107,6 +114,7 @@ export function renderSoleil(el: HTMLElement, r: SoleilResult, ctx: SiteContext)
   `;
 
   mountChart(el, "masque", masqueSolaireConfig(r));
+  mountChart(el, "polaire", diagrammePolaireConfig(r));
   mountChart(el, "ensoleillement", ensoleillementConfig(r));
   if (pvAvailable) mountChart(el, "pv", pvConfig(r.pv!.monthlyKwhPerKwc!));
 

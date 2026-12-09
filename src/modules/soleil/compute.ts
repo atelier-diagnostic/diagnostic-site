@@ -56,6 +56,8 @@ export interface SoleilResult {
   /** Détail du relief : altitude du site, point le plus masquant, perte d'ensoleillement due au relief seul (%). */
   relief: { z0: number; plusHaut: { azimut: number; distance: number; angle: number }; pertePct: number } | null;
   sunPaths: SunPath[];
+  /** Latitude du site : dans l'hémisphère sud, le diagramme de masques est centré sur le Nord. */
+  latDeg?: number;
   monthlyTheoreticalHours: number[];
   monthlyMaskedHours: number[];
   annualTheoreticalHours: number;
@@ -114,7 +116,9 @@ function computeSunPaths(latDeg: number): SunPath[] {
       const az = azimuthDeg(latDeg, decl, ha, elev);
       points.push({ azimuthDeg: az, elevationDeg: elev, solarHour: hourAngleToSolarHour(ha) });
     }
-    return { label, points };
+    // Hémisphère sud : les saisons s'inversent (21 déc. = solstice d'été austral).
+    const lib = latDeg < 0 ? label.replace("d'hiver", "d'été austral").replace("d'été (", "d'hiver austral (") : label;
+    return { label: lib, points };
   });
 }
 
@@ -207,6 +211,7 @@ export function computeSoleil(raw: SoleilRaw, ctx: SiteContext): SoleilResult {
     reliefMaskDeg: reliefMask,
     relief,
     sunPaths,
+    latDeg: ctx.lat,
     monthlyTheoreticalHours: monthlyTheoretical,
     monthlyMaskedHours: monthlyMasked,
     annualTheoreticalHours: annualTheoretical,

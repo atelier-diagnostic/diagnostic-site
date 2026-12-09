@@ -6,13 +6,38 @@ const MOIS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
 /** Diagramme de masques : silhouette du masque bâti + trajectoires solaires. */
 export function masqueSolaireConfig(r: SoleilResult): ChartConfiguration {
+  // Hémisphère sud : le soleil passe au Nord à midi. L'axe va alors de 180° (S) à 540° (S),
+  // centré sur le Nord, pour que les trajectoires ne soient pas coupées en deux.
+  const sud = (r.latDeg ?? 45) < 0;
+  const debut = sud ? 180 : 0;
+  const ax = (a: number) => ((((a - debut) % 360) + 360) % 360) + debut;
+
   // Marches de 10° : chaque secteur tracé de son bord gauche à son bord droit.
-  const marches = (m: number[]) => [...m.flatMap((elev, i) => [{ x: i * 10, y: elev }, { x: i * 10 + 10, y: elev }])];
+  const marches = (m: number[]) =>
+    m
+      .map((elev, i) => ({ x0: ax(i * 10), elev }))
+      .sort((p, q) => p.x0 - q.x0)
+      .flatMap(({ x0, elev }) => [{ x: x0, y: elev }, { x: x0 + 10, y: elev }]);
+
+  // Une trajectoire qui franchit la couture de l'axe est coupée (point vide) au lieu
+  // d'être reliée par un trait horizontal d'un bord à l'autre.
+  const trajet = (pts: { azimuthDeg: number; elevationDeg: number }[]) => {
+    const out: { x: number; y: number | null }[] = [];
+    let prec: number | null = null;
+    for (const p of pts) {
+      const x = ax(p.azimuthDeg);
+      if (prec !== null && Math.abs(x - prec) > 180) out.push({ x: (x + prec) / 2, y: null });
+      out.push({ x, y: p.elevationDeg });
+      prec = x;
+    }
+    return out;
+  };
 
   const pathColors = ["#2980b9", "#f39c12", "#c0392b"];
   const pathDatasets = r.sunPaths.map((path, i) => ({
     label: path.label,
-    data: path.points.map((p) => ({ x: p.azimuthDeg, y: p.elevationDeg })),
+    data: trajet(path.points),
+    spanGaps: false,
     borderColor: pathColors[i % pathColors.length],
     backgroundColor: "transparent",
     showLine: true,
@@ -56,10 +81,17 @@ export function masqueSolaireConfig(r: SoleilResult): ChartConfiguration {
       scales: {
         x: {
           type: "linear",
-          min: 0,
-          max: 360,
-          title: { display: true, text: "Azimut (° depuis le Nord)" },
-          ticks: { stepSize: 45 },
+          min: debut,
+          max: debut + 360,
+          title: { display: true, text: sud ? "Azimut (° depuis le Nord, diagramme centré sur le Nord : hémisphère sud)" : "Azimut (° depuis le Nord)" },
+          ticks: {
+            stepSize: 45,
+            callback: (v) => {
+              const a = ((Number(v) % 360) + 360) % 360;
+              const c: Record<number, string> = { 0: "N", 90: "E", 180: "S", 270: "O" };
+              return c[a] ? `${a} ${c[a]}` : String(a);
+            },
+          },
         },
         y: {
           min: 0,

@@ -123,6 +123,28 @@ export async function fetchJson<T>(url: string, opts: FetchJsonOptions): Promise
 // retente. Un refus horaire ou journalier ne se résorbe pas en retentant : on
 // l'annonce clairement, et les requêtes suivantes échouent tout de suite.
 const openMeteoEnCours = new Map<string, Promise<unknown>>();
+
+// Cache partagé (Worker Cloudflare, voir worker/cache-meteo.js) : adresse réglée
+// une fois par appareil. Injoignable : on repasse en direct pour la session.
+const CLE_CACHE_METEO = "diagnostic:cache-meteo";
+let cacheMeteoHorsService = false;
+
+export function adresseCacheMeteo(): string | null {
+  try {
+    const v = localStorage.getItem(CLE_CACHE_METEO)?.trim();
+    return v ? v.replace(/\/+$/, "") : null;
+  } catch {
+    return null;
+  }
+}
+
+export function reglerCacheMeteo(adresse: string | null): void {
+  try {
+    if (adresse?.trim()) localStorage.setItem(CLE_CACHE_METEO, adresse.trim());
+    else localStorage.removeItem(CLE_CACHE_METEO);
+  } catch { /* stockage indisponible */ }
+  cacheMeteoHorsService = false;
+}
 let openMeteoBloqueJusqua = 0;
 let openMeteoMotif = "";
 
@@ -139,11 +161,21 @@ async function partager<T>(url: string, f: () => Promise<T>): Promise<T> {
 async function withOpenMeteo<T>(url: string, timeoutMs: number, lourd: boolean): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= 5; attempt++) {
-    if (Date.now() < openMeteoBloqueJusqua) throw quotaOpenMeteo(url);
+    const base = cacheMeteoHorsService ? null : adresseCacheMeteo();
+    const via = base ? `${base}/?url=${encodeURIComponent(url)}` : url;
+    // Quota épuisé : on ne tente plus qu'au cache partagé, qui peut avoir la série en stock.
+    if (!base && Date.now() < openMeteoBloqueJusqua) throw quotaOpenMeteo(url);
     try {
-      return await once<T>(url, timeoutMs, undefined, attempt > 1);
+      return await once<T>(via, timeoutMs, undefined, attempt > 1);
     } catch (err) {
       lastErr = err;
+      // Le cache lui-même ne répond pas (réseau, erreur du Worker) : direct pour la session.
+      const status = err instanceof ApiError ? err.status : undefined;
+      if (base && (!status || status >= 500 || status === 403 || status === 404 || status === 405)) {
+        cacheMeteoHorsService = true;
+        console.warn("Cache météo partagé injoignable, appels directs à Open-Meteo", err);
+        continue;
+      }
       if (!(err instanceof ApiError)) {
         if (attempt < 3) { await sleep(800 * attempt); continue; }
         break;

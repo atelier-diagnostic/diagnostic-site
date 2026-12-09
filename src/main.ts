@@ -38,6 +38,7 @@ import { attachAddressAutocomplete } from "./ui/address-autocomplete";
 import { attachRadiusControl } from "./ui/radius-control";
 import { moduleIcon } from "./ui/icons";
 import { initTheme } from "./ui/theme";
+import { initCacheMeteo } from "./ui/cache-meteo";
 
 // --- Enregistrement des modules ---------------------------------------------
 import { climatModule } from "./modules/climat";
@@ -72,6 +73,7 @@ const moduleBodies = new Map<string, HTMLElement>();
 
 initMap(mapContainer);
 initTheme(document.getElementById("theme-btn") as HTMLButtonElement);
+initCacheMeteo(document.getElementById("cache-btn") as HTMLButtonElement);
 // L'onglet affiché au chargement suit l'adresse (#atelier) ; après les déclarations.
 queueMicrotask(() => void router());
 

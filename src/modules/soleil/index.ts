@@ -4,7 +4,7 @@ import type { DiagnosticModule, ExportBlock, SiteContext } from "../../core/type
 import { fetchSoleil, type SoleilRaw } from "./fetch";
 import { computeSoleil, svfLabel, type SoleilResult } from "./compute";
 import { renderSoleil, reliefTexte } from "./render";
-import { masqueSolaireConfig, ensoleillementConfig, pvConfig } from "./charts";
+import { masqueSolaireConfig, ensoleillementConfig, pvConfig, diagrammePolaireConfig } from "./charts";
 
 export const soleilModule: DiagnosticModule<SoleilRaw, SoleilResult> = {
   id: "soleil",
@@ -28,6 +28,7 @@ export const soleilModule: DiagnosticModule<SoleilRaw, SoleilResult> = {
     const pvAvailable = result.pv !== null && result.pv.annualKwhPerKwc !== null;
     const charts = [
       { title: "Diagramme de masques", config: masqueSolaireConfig(result) },
+      { title: "Diagramme solaire (vue du ciel, Nord en haut)", config: diagrammePolaireConfig(result) },
       { title: "Durée d'ensoleillement mensuelle", config: ensoleillementConfig(result) },
     ];
     if (pvAvailable) {

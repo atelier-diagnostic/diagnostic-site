@@ -8,6 +8,8 @@ import { OPEN_METEO } from "../../api/endpoints";
 import type { SiteContext } from "../../core/types";
 
 export interface VentRaw {
+  /** Latitude du point de grille renvoyée par Open-Meteo. */
+  latitude?: number;
   hourly: {
     time: string[];
     winddirection_10m: number[];

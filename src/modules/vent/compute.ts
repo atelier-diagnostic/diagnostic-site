@@ -67,8 +67,51 @@ export interface SeasonRose {
   fortSecteur: number;
 }
 
+/**
+ * Noms des saisons selon la latitude. Les roses restent calculées par trimestres
+ * (déc.-fév., mars-mai, juin-août, sept.-nov.) ; seuls les noms changent :
+ *  - hémisphère nord : hiver = déc.-fév. ;
+ *  - hémisphère sud : saisons inversées (déc.-fév. = été austral) ;
+ *  - entre les tropiques : les saisons y sont surtout sèche et humide, à des mois
+ *    qui varient d'un territoire à l'autre, donc on nomme les mois, pas la saison.
+ */
+export interface NomsSaisons {
+  /** Ordre d'affichage des deux roses principales. */
+  duo: [Season, Season];
+  court: Record<Season, string>;
+  long: Record<Season, string>;
+  /** « En hiver », « De décembre à février »… */
+  phrase: Record<Season, string>;
+}
+
+export function nomsSaisons(lat: number | undefined): NomsSaisons {
+  const mois = { hiver: "déc. à fév.", printemps: "mars à mai", ete: "juin à août", automne: "sept. à nov." } as const;
+  const tropiques = lat != null && Math.abs(lat) < 23.44;
+  if (tropiques) {
+    const c = { hiver: "Déc. à fév.", printemps: "Mars à mai", ete: "Juin à août", automne: "Sept. à nov." };
+    return {
+      duo: ["hiver", "ete"],
+      court: c,
+      long: c,
+      phrase: { hiver: "De décembre à février", printemps: "De mars à mai", ete: "De juin à août", automne: "De septembre à novembre" },
+    };
+  }
+  const sud = lat != null && lat < 0;
+  const nom: Record<Season, string> = sud
+    ? { hiver: "Été austral", printemps: "Automne austral", ete: "Hiver austral", automne: "Printemps austral" }
+    : { hiver: "Hiver", printemps: "Printemps", ete: "Été", automne: "Automne" };
+  const enS: Record<Season, string> = sud
+    ? { hiver: "En été austral", printemps: "En automne austral", ete: "En hiver austral", automne: "Au printemps austral" }
+    : { hiver: "En hiver", printemps: "Au printemps", ete: "En été", automne: "En automne" };
+  const long = Object.fromEntries(SEASONS.map((s) => [s, `${nom[s]} · ${mois[s]}`])) as Record<Season, string>;
+  // L'hiver d'abord, comme au nord : au sud, c'est juin-août.
+  return { duo: sud ? ["ete", "hiver"] : ["hiver", "ete"], court: nom, long, phrase: enS };
+}
+
 export interface VentResult {
   years: number;
+  /** Latitude (Open-Meteo), pour nommer les saisons. */
+  lat?: number;
   bySeason: Record<Season, SeasonRose>;
   annual: SeasonRose;
   /** Jours par an avec rafale maximale ≥ RAFALE_MS (null si non fourni). */
@@ -139,6 +182,7 @@ export function computeVent(raw: VentRaw): VentResult {
 
   return {
     years: Math.max(1, Math.round(h.time.length / 8766)),
+    lat: raw.latitude,
     bySeason: Object.fromEntries(SEASONS.map((s) => [s, saisons[s].rose()])) as Record<Season, SeasonRose>,
     annual: annee.rose(),
     joursRafales,

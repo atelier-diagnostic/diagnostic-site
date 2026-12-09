@@ -1,6 +1,6 @@
 // Rendu écran du module Vent : indicateurs, lecture en une phrase, roses
 // normées hiver / été côte à côte, puis printemps, automne et année.
-import { SECTOR_LABELS, SECTOR_NOMS, FORT_MS, RAFALE_MS, type SeasonRose, type VentResult } from "./compute";
+import { SECTOR_LABELS, SECTOR_NOMS, FORT_MS, RAFALE_MS, type SeasonRose, type VentResult, nomsSaisons } from "./compute";
 import { echelleRose, legendeClasses, maxSecteur, roseSvg } from "./charts";
 
 const fr = (v: number, d = 1) => v.toLocaleString("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -31,6 +31,10 @@ function phraseSaison(nom: string, r: SeasonRose): string {
 export function renderVent(el: HTMLElement, r: VentResult): void {
   const a = r.annual;
   const roses = [r.bySeason.hiver, r.bySeason.ete, r.bySeason.printemps, r.bySeason.automne, a];
+  const n = nomsSaisons(r.lat);
+  const [s1, s2] = n.duo;
+  const autres = (["printemps", "automne"] as const).slice();
+  if (n.duo[0] === "ete") autres.reverse();
   const { pas, rmax } = echelleRose(maxSecteur(roses));
 
   el.innerHTML = `
@@ -41,17 +45,17 @@ export function renderVent(el: HTMLElement, r: VentResult): void {
       ${r.joursRafales != null ? indicator(`Rafales ≥ ${kmh(RAFALE_MS)} km/h`, `${fr(r.joursRafales, 0)} j/an`, "modélisées, voir note") : ""}
       ${indicator("Calme (< 0,5 m/s)", `${fr(a.calmPct)} %`)}
     </div>
-    <p class="vent-lecture">${phraseSaison("En hiver", r.bySeason.hiver)} ${phraseSaison("En été", r.bySeason.ete)}</p>
+    <p class="vent-lecture">${phraseSaison(n.phrase[s1], r.bySeason[s1])} ${phraseSaison(n.phrase[s2], r.bySeason[s2])}</p>
     <div class="rose-duo">
-      ${roseSvg(r.bySeason.hiver, "Hiver · déc. à fév.", rmax, pas)}
-      ${roseSvg(r.bySeason.ete, "Été · juin à août", rmax, pas)}
+      ${roseSvg(r.bySeason[s1], n.long[s1], rmax, pas)}
+      ${roseSvg(r.bySeason[s2], n.long[s2], rmax, pas)}
     </div>
     ${legendeClasses()}
     <details class="rose-plus">
-      <summary>Printemps, automne et année</summary>
+      <summary>${n.court[autres[0]]}, ${n.court[autres[1]].toLowerCase()} et année</summary>
       <div class="rose-trio">
-        ${roseSvg(r.bySeason.printemps, "Printemps", rmax, pas, 220)}
-        ${roseSvg(r.bySeason.automne, "Automne", rmax, pas, 220)}
+        ${roseSvg(r.bySeason[autres[0]], n.court[autres[0]], rmax, pas, 220)}
+        ${roseSvg(r.bySeason[autres[1]], n.court[autres[1]], rmax, pas, 220)}
         ${roseSvg(a, "Année", rmax, pas, 220)}
       </div>
     </details>

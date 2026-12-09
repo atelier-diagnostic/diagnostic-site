@@ -1,7 +1,7 @@
 // Module Vent — assemble le contrat DiagnosticModule.
 import type { DiagnosticModule, ExportBlock, SiteContext } from "../../core/types";
 import { fetchVent, type VentRaw } from "./fetch";
-import { computeVent, SECTOR_LABELS, SECTOR_NOMS, SEASON_LABELS, FORT_MS, RAFALE_MS, type VentResult } from "./compute";
+import { computeVent, SECTOR_LABELS, SECTOR_NOMS, nomsSaisons, FORT_MS, RAFALE_MS, type VentResult } from "./compute";
 import { renderVent } from "./render";
 import { roseConfig } from "./charts";
 
@@ -43,9 +43,9 @@ export const ventModule: DiagnosticModule<VentRaw, VentResult> = {
         `(calme ${a.calmPct} % du temps), fort (≥ ${kmh(FORT_MS)} km/h) ${a.fortPct} % des heures, ` +
         `sur ${result.years} ans de données horaires.`,
       indicators,
-      charts: (["hiver", "ete"] as const).map((s) => ({
-        title: `Rose des vents — ${SEASON_LABELS[s]}`,
-        config: roseConfig(result.bySeason[s], SEASON_LABELS[s]),
+      charts: nomsSaisons(result.lat).duo.map((s) => ({
+        title: `Rose des vents — ${nomsSaisons(result.lat).long[s]}`,
+        config: roseConfig(result.bySeason[s], nomsSaisons(result.lat).long[s]),
       })).concat([{ title: "Rose des vents — année", config: roseConfig(a, "Année") }]),
       notes: [
         "Source : Open-Meteo (réanalyse ERA5, maille d'environ 30 km), vent horaire à 10 m sur 10 ans (fenêtre récente).",

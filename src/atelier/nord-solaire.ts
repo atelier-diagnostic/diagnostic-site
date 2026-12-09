@@ -28,6 +28,8 @@ function heure(h: number): string {
  */
 export function nordSolaire(lat: number, R: number): Primitive[] {
   const phi = lat * RAD;
+  // Hémisphère sud : le 21 juin est l'hiver austral, et le soleil de midi passe au nord.
+  const sud = lat < 0;
   const k = 0.8; // aplatissement de l'horizon (vue légèrement inclinée)
   const m = 0.13; // la hauteur du soleil abaisse un peu le point (lecture du modèle)
   // Point du ciel (azimut depuis le nord, hauteur) → plan du symbole (y vers le bas).
@@ -44,12 +46,12 @@ export function nordSolaire(lat: number, R: number): Primitive[] {
   out.push({ t: "ligne", pts: Array.from({ length: 73 }, (_, i) => P(i * 5, 0)), e });
   // Axes est-ouest et nord-sud.
   out.push({ t: "ligne", pts: [[-R * 1.22, 0], [R * 1.22, 0]], e });
-  out.push({ t: "ligne", pts: [[0, 0], [0, R * 1.22]], e });
+  out.push({ t: "ligne", pts: [[0, 0], [0, sud ? -R * 1.22 : R * 1.22]], e });
 
   const jours: { nom: string; dec: number }[] = [
-    { nom: "été", dec: 23.44 },
+    { nom: sud ? "hiver austral" : "été", dec: 23.44 },
     { nom: "équinoxes", dec: 0 },
-    { nom: "hiver", dec: -23.44 },
+    { nom: sud ? "été austral" : "hiver", dec: -23.44 },
   ];
   let soleilLeve: [number, number] | null = null;
   for (const j of jours) {
@@ -76,20 +78,21 @@ export function nordSolaire(lat: number, R: number): Primitive[] {
       const L = R * 1.18;
       out.push({ t: "ligne", pts: [[-(x / n) * L * 0.2, -(y / n) * L * 0.2], [(x / n) * L, (y / n) * L]], e: e * 0.8 });
       out.push({ t: "texte", x: x * 0.93 + (gauche ? R * 0.02 : -R * 0.02), y: y * 0.93 - R * 0.04, s: heure(h), taille: txt * 0.85, align: gauche ? "left" : "right" });
-      if (!gauche && j.dec > 0) soleilLeve = [x, y];
+      if (!gauche && (sud ? j.dec < 0 : j.dec > 0)) soleilLeve = [x, y];
     }
     // Hauteur à midi.
-    const elMidi = 90 - lat + j.dec;
-    const [, ym] = P(180, elMidi);
+    // Au sud du soleil (nord), le soleil de midi est au sud ; sinon au nord (sud, tropiques).
+    const elMidi = 90 - Math.abs(lat - j.dec);
+    const [, ym] = P(lat >= j.dec ? 180 : 0, elMidi);
     // Nom au-dessus de l'arc à gauche de l'axe, hauteur sous l'arc à droite (lecture du modèle).
     out.push({ t: "texte", x: -R * 0.04, y: ym - R * 0.025, s: j.nom, taille: txt * 0.85, align: "right" });
     out.push({ t: "texte", x: R * 0.04, y: ym + R * 0.105, s: `${Math.round(elMidi)}°`, taille: txt * 0.9, align: "left" });
   }
-  out.push({ t: "texte", x: -R * 0.04, y: R * 1.1, s: "12h", taille: txt * 0.85, align: "right" });
+  out.push({ t: "texte", x: -R * 0.04, y: sud ? -R * 1.1 : R * 1.1, s: "12h", taille: txt * 0.85, align: "right" });
 
   // Flèche du nord (pointe fine, noire).
   out.push({ t: "plein", pts: [[0, -R * 1.32], [R * 0.055, 0], [-R * 0.055, 0]] });
-  // Soleil levant d'été.
+  // Soleil levant d'été (21 juin au nord, 21 décembre au sud).
   if (soleilLeve) {
     const [sx, sy] = soleilLeve;
     const rs = R * 0.085;

@@ -1139,7 +1139,7 @@ body[data-vue="atelier"] { overflow: hidden; }
 .at-select select { min-width: 0; font: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--ink); }
 .at-rideau { position: absolute; inset: 0; pointer-events: none; }
 .at-rideau[hidden] { display: none; }
-.at-rideau-carte { position: absolute; inset: 0; }
+.at-rideau-carte, .at-rideau-carte.maplibregl-map { position: absolute; inset: 0; } /* MapLibre impose position: relative à son conteneur */
 .at-rideau-poignee { position: absolute; top: 0; bottom: 0; width: 44px; margin-left: -22px; pointer-events: auto; cursor: ew-resize; touch-action: none; display: flex; justify-content: center; }
 .at-rideau-poignee::before { content: ""; width: 2px; height: 100%; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25); }
 .at-rideau-poignee span { position: absolute; top: 50%; width: 28px; height: 28px; margin-top: -14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }

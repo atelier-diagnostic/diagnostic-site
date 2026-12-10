@@ -76,7 +76,7 @@ export interface CanopeeLidar {
   /** Image de la canopée (RGBA, teinte selon la hauteur) et son emprise lon/lat [ouest, sud, est, nord]. */
   image: { largeur: number; hauteur: number; rgba: Uint8ClampedArray; emprise: [number, number, number, number] };
   /** Surface de la canopée pour le volume 3D : hauteurs (m, 0 hors canopée) sur une grille d'environ 1 m, coin nord-ouest et pas en lon/lat. */
-  surface: { largeur: number; hauteur: number; h: Float32Array; ouest: number; nord: number; pasLon: number; pasLat: number; pasM: number };
+  surface: { largeur: number; hauteur: number; h: Float32Array; ouest: number; nord: number; pasLon: number; pasLat: number; pasM: number; resineux: Uint8Array };
 }
 
 const versMerc = (lon: number, lat: number) => [(lon * C) / 180, (Math.log(Math.tan(((90 + lat) * Math.PI) / 360)) * C) / Math.PI];
@@ -298,12 +298,17 @@ async function calculer(lat: number, lon: number, rayonM: number, progression?: 
   const f = Math.max(1, Math.round(1 / pixelM));
   const sw = Math.ceil(W / f), sh = Math.ceil(H / f);
   const surf = new Float32Array(sw * sh);
+  // Résineux par bloc : conifère d'après CoSIA au pixel le plus haut du bloc (comme pour les arbres, au sommet).
+  const surfRes = new Uint8Array(sw * sh);
   for (let j = 0; j < H; j++)
     for (let i = 0; i < W; i++) {
       const g = j * W + i;
       if (!can[g] || !dansCercle(i, j)) continue;
       const k2 = Math.floor(j / f) * sw + Math.floor(i / f);
-      if (h[g] > surf[k2]) surf[k2] = h[g];
+      if (h[g] > surf[k2]) {
+        surf[k2] = h[g];
+        surfRes[k2] = conif[g];
+      }
     }
 
   // Image de la canopée dans le cercle, teinte par classe de hauteur.
@@ -344,6 +349,7 @@ async function calculer(lat: number, lon: number, rayonM: number, progression?: 
       pasLon: (((f * pxMerc) / C) * 180),
       pasLat: (nord - sud) / (H / f),
       pasM: f * pixelM,
+      resineux: surfRes,
     },
   };
   res.densiteHa = densite(res);

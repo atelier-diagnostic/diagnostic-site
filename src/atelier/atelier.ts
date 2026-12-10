@@ -17,7 +17,7 @@ import { disponibiliteLidar, texteDispoLidar, LIBELLE_DISPO_COURT } from "../cor
 import type { SiteContext } from "../core/types";
 import { fetchTrees, type ArbreOsm } from "../modules/soleil/fetch";
 import { creerCoucheCourseSoleil } from "./course-soleil";
-import type { CarteEnsoleillement, PasSoleil } from "../map3d/ensoleillement";
+import { transmissionFeuillus, TRANSMISSION, BASE_HOUPPIER, type CarteEnsoleillement, type PasSoleil } from "../map3d/ensoleillement";
 import { DEFAULT_HEIGHT_M, MAX_SHADOW_M, type ShadowBuilding } from "../map3d/shadows";
 import type { ShadowRequest, ShadowResponse } from "../map3d/shadow-worker";
 import { sunAtLegalTime, formatHour } from "../map3d/sun";
@@ -189,6 +189,13 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   let batiRendu: "extrude" | "lidar" | "plans" = "extrude";
   /** Emprises du bâti en plan : BD TOPO (hauteurs, usages) ou plan cadastral (aligné sur les parcelles). */
   let empriseBati: "bdtopo" | "cadastre" = "bdtopo";
+  /** Heures de soleil au sol : ombres des bâtiments seuls, ou bâtiments et canopée LiDAR HD. */
+  let arbresSoleil = true;
+  try {
+    if (localStorage.getItem("atelier:soleil-arbres") === "non") arbresSoleil = false;
+  } catch {
+    /* rien */
+  }
   try {
     if (localStorage.getItem("atelier:emprise-bati") === "cadastre") empriseBati = "cadastre";
   } catch {
@@ -401,7 +408,12 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
             <p class="at-note" data-bati-source></p>
             <p class="at-note" data-bati-lidar hidden></p>`
           : c.id === "ensoleillement"
-            ? `<div class="at-legende">${CLASSES_SOLEIL.map((k) => `<span><i style="background:${k.couleur}"></i>${k.label}</span>`).join("")}</div>`
+            ? `<div class="segmented seg-sm" role="group" aria-label="Obstacles pris en compte" title="Bâti seul : ombres des bâtiments BD TOPO. Bâti et arbres : s'y ajoutent les houppiers mesurés par le LiDAR HD, là où il est publié, avec une transparence estimée selon l'essence et la saison.">
+              <button type="button" data-soleil-arbres="non" aria-pressed="${!arbresSoleil}">Bâti seul</button>
+              <button type="button" data-soleil-arbres="oui" aria-pressed="${arbresSoleil}">Bâti et arbres LiDAR</button>
+            </div>
+            <div class="at-legende">${CLASSES_SOLEIL.map((k) => `<span><i style="background:${k.couleur}"></i>${k.label}</span>`).join("")}</div>
+            <p class="at-note" data-soleil-arbres-note></p>`
             : "";
     return `<div class="at-couche${e.actif ? " on" : ""}" data-couche="${c.id}">
       <label class="at-ligne">
@@ -2555,19 +2567,58 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   const workerCumul = new Worker(new URL("../map3d/shadow-worker.ts", import.meta.url), { type: "module" });
   let demandeCumul = 0;
   let minuterieCumul = 0;
+  /** Canopée LiDAR transmise au worker des heures de soleil, par site. */
+  let canopeeSoleil: { ctx: SiteContext; statut: "attente" | "ok" | "absente" | "erreur"; couverturePct?: number; millesime?: string } | null = null;
+  /** Ce que porte le dernier calcul demandé (pour le texte affiché avec la carte). */
+  let cumulAvecArbres: { feuillus: number } | null = null;
+  function preparerCanopeeSoleil(ctx: SiteContext): void {
+    if (canopeeSoleil?.ctx === ctx && canopeeSoleil.statut !== "erreur") return;
+    canopeeSoleil = { ctx, statut: "attente" };
+    canopeePour(ctx).then(
+      (c) => {
+        if (site !== ctx || canopeeSoleil?.ctx !== ctx) return;
+        const s = c.surface;
+        workerCumul.postMessage({
+          kind: "canopee",
+          canopee: { largeur: s.largeur, hauteur: s.hauteur, h: s.h, resineux: s.resineux, ouest: s.ouest, nord: s.nord, pasLon: s.pasLon, pasLat: s.pasLat },
+          lat0: ctx.lat,
+          lon0: ctx.lon,
+        } satisfies ShadowRequest);
+        canopeeSoleil = { ctx, statut: "ok", couverturePct: c.couverturePct, millesime: c.millesimeCosia };
+        demanderCumul();
+      },
+      (err) => {
+        if (canopeeSoleil?.ctx !== ctx) return;
+        const absent = err instanceof Error && /pas encore publié/.test(err.message);
+        if (!absent) canopee = null; // nouvel essai possible plus tard
+        canopeeSoleil = { ctx, statut: absent ? "absente" : "erreur" };
+        workerCumul.postMessage({ kind: "canopee", canopee: null, lat0: ctx.lat, lon0: ctx.lon } satisfies ShadowRequest);
+        demanderCumul();
+      },
+    );
+  }
   function demanderCumul(): void {
     if (!site || !batimentsEnvoyes || !etat.get("ensoleillement")!.actif) return;
+    if (arbresSoleil) preparerCanopeeSoleil(site);
     clearTimeout(minuterieCumul);
     minuterieCumul = window.setTimeout(() => {
       if (!site) return;
       const jour = dateInput.value || today();
+      const avecArbres = arbresSoleil && canopeeSoleil?.ctx === site && canopeeSoleil.statut === "ok";
+      cumulAvecArbres = avecArbres ? { feuillus: transmissionFeuillus(jour) } : null;
       const pas: PasSoleil[] = [];
       for (let h = 3; h <= 23; h += 0.25) {
         const s = sunAtLegalTime(site.lat, site.lon, jour, h + 0.125);
         if (s.elevationDeg > 0.5) pas.push({ azimuthDeg: s.azimuthDeg, elevationDeg: s.elevationDeg, dureeH: 0.25 });
       }
       etatCouche("ensoleillement", "Calcul…");
-      workerCumul.postMessage({ kind: "cumul", id: ++demandeCumul, rayonM: Math.min(site.radiusM ?? 150, 500), pas } satisfies ShadowRequest);
+      workerCumul.postMessage({
+        kind: "cumul",
+        id: ++demandeCumul,
+        rayonM: Math.min(site.radiusM ?? 150, 500),
+        pas,
+        transmission: cumulAvecArbres ? { feuillus: cumulAvecArbres.feuillus, resineux: TRANSMISSION.resineux } : null,
+      } satisfies ShadowRequest);
     }, 250);
   }
   workerCumul.onmessage = (e: MessageEvent<ShadowResponse>) => {
@@ -2610,7 +2661,38 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       "ensoleillement",
       `Le ${jour} (jour de ${c.jourH.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} h) : ${pct(plus2)} % du sol libre du périmètre reçoit au moins 2 h de soleil, ${pct(moins2)} % moins de 2 h. Repère : le guide britannique BRE 209 vise au moins 2 h de soleil le 21 mars sur la moitié d'un espace extérieur.`,
     );
+    noteArbresSoleil();
   }
+  /** Ce que le calcul affiché prend en compte, dit sous la légende. */
+  function noteArbresSoleil(): void {
+    const p = root.querySelector<HTMLElement>("[data-soleil-arbres-note]");
+    if (!p) return;
+    const fr = (v: number) => v.toLocaleString("fr-FR", { maximumFractionDigits: 0 });
+    const cs = site && canopeeSoleil?.ctx === site ? canopeeSoleil : null;
+    if (!arbresSoleil) p.textContent = "Ombres des bâtiments seules : les arbres ne sont pas pris en compte.";
+    else if (cumulAvecArbres && cs?.statut === "ok")
+      p.textContent =
+        `Arbres : canopée mesurée par le LiDAR HD (végétation de 3 m et plus${cs.millesime ? `, essences CoSIA ${cs.millesime}` : ""})` +
+        (cs.couverturePct !== undefined && cs.couverturePct < 95 ? `, disponible sur ${fr(cs.couverturePct)} % du cercle` : "") +
+        `. Hypothèses (modélisé, non mesuré) : base des houppiers à ${fr(BASE_HOUPPIER * 100)} % de la hauteur ; lumière transmise ${fr(cumulAvecArbres.feuillus * 100)} % sous un feuillu à cette date, ${fr(TRANSMISSION.resineux * 100)} % sous un résineux.`;
+    else if (cs?.statut === "attente") p.textContent = "Arbres : lecture du LiDAR HD en cours ; carte provisoire avec les bâtiments seuls.";
+    else if (cs?.statut === "absente") p.textContent = "Arbres non pris en compte : LiDAR HD pas encore publié sur ce secteur (ou CoSIA absent). Ce n'est pas une absence d'arbres.";
+    else if (cs?.statut === "erreur") p.textContent = "Arbres non pris en compte : LiDAR HD indisponible pour le moment. Ce n'est pas une absence d'arbres.";
+    else p.textContent = "";
+  }
+  root.querySelectorAll<HTMLButtonElement>("[data-soleil-arbres]").forEach((b) =>
+    b.addEventListener("click", () => {
+      arbresSoleil = b.dataset.soleilArbres === "oui";
+      root.querySelectorAll("[data-soleil-arbres]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      try {
+        localStorage.setItem("atelier:soleil-arbres", arbresSoleil ? "oui" : "non");
+      } catch {
+        /* rien */
+      }
+      noteArbresSoleil();
+      demanderCumul();
+    }),
+  );
 
   hourInput.addEventListener("input", demanderOmbres);
   dateInput.addEventListener("change", demanderOmbres);

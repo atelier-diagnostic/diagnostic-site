@@ -6,8 +6,18 @@
 // grille ; une cellule hors de toute ombre reçoit la durée du pas. Les
 // cellules sous un bâtiment (toitures) sont exclues.
 //
-// Limites : sol plat, toits plats, arbres et relief ignorés (le relief est
-// dans le module Soleil), ciel clair (pas de nuages).
+// Arbres (si le LiDAR HD est publié) : la canopée mesurée (végétation ≥ 3 m,
+// hauteur du dessus des houppiers, maille ≈ 1 m) ; chaque pixel boisé porte
+// un houppier entre sa base estimée et son sommet mesuré.
+// L'ombre de ce houppier au sol va de base / tan(h) à sommet / tan(h) dans la
+// direction opposée au soleil : sous la base, le tronc laisse passer la
+// lumière. Un houppier n'est pas opaque : la cellule ombrée reçoit la part de
+// lumière transmise (constantes ci-dessous, hypothèses déclarées).
+//
+// Limites : sol plat, toits plats, relief ignoré (il est dans le module
+// Soleil), ciel clair (pas de nuages), arbres et bâtiments hors du cercle
+// ignorés. La base des houppiers et leur transparence sont estimées, pas
+// mesurées : le LiDAR aérien voit le dessus des arbres, pas leur dessous.
 
 import { DEFAULT_HEIGHT_M, MAX_SHADOW_M, type ShadowBuilding } from "./shadows";
 
@@ -33,6 +43,58 @@ export interface CarteEnsoleillement {
 }
 
 const M_PAR_DEG_LAT = 110_540;
+
+/**
+ * Base du houppier rapportée à la hauteur de l'arbre (estimée : même valeur
+ * que le volume 3D de la canopée). Sous la base, le soleil passe.
+ */
+export const BASE_HOUPPIER = 0.45;
+
+/**
+ * Part du rayonnement direct transmise à travers un houppier (0 = opaque).
+ * Ordres de grandeur de la littérature sur les arbres urbains isolés
+ * (ex. Heisler, 1986) : 10 à 30 % en feuilles, 40 à 70 % pour un feuillu
+ * sans feuilles, résineux peu variables. Valeurs médianes retenues.
+ */
+export const TRANSMISSION = { feuillesEte: 0.2, feuillesHiver: 0.6, resineux: 0.15 } as const;
+
+/**
+ * Feuillaison des feuillus (jour de l'année, année non bissextile) :
+ * sans feuilles avant le 15 mars et après le 30 novembre, en feuilles du
+ * 1er mai au 15 octobre, transition linéaire entre les deux. Calendrier
+ * moyen pour la France métropolitaine de plaine, hypothèse déclarée.
+ */
+const FEUILLAISON = { debut: 74, plein: 121, chute: 288, nu: 334 };
+
+/** Transmission d'un feuillu le jour donné (« AAAA-MM-JJ »). */
+export function transmissionFeuillus(jour: string): number {
+  const [, m, d] = jour.split("-").map(Number);
+  const q = Math.round((Date.UTC(2001, m - 1, d) - Date.UTC(2001, 0, 1)) / 86_400_000) + 1;
+  const { feuillesEte: ete, feuillesHiver: hiver } = TRANSMISSION;
+  const { debut, plein, chute, nu } = FEUILLAISON;
+  if (q <= debut || q >= nu) return hiver;
+  if (q >= plein && q <= chute) return ete;
+  const t = q < plein ? (q - debut) / (plein - debut) : (nu - q) / (nu - chute);
+  return hiver + (ete - hiver) * t;
+}
+
+/** Canopée mesurée : hauteurs (m, 0 hors canopée) sur une grille lon/lat, coin nord-ouest. */
+export interface CanopeeGrille {
+  largeur: number;
+  hauteur: number;
+  h: Float32Array;
+  resineux: Uint8Array;
+  ouest: number;
+  nord: number;
+  pasLon: number;
+  pasLat: number;
+}
+
+/** Transmission retenue pour le jour : feuillus (selon la saison) et résineux. */
+export interface TransmissionArbres {
+  feuillus: number;
+  resineux: number;
+}
 
 /** Remplit les cellules dont le centre est dans le polygone (règle pair-impair). */
 function rasteriser(poly: XY[], nx: number, ny: number, c: number, demi: number, marquer: (i: number) => void): void {
@@ -97,6 +159,7 @@ export function calculerEnsoleillement(
   rayonM: number,
   pas: PasSoleil[],
   cellule = 2,
+  arbres: { canopee: CanopeeGrille; transmission: TransmissionArbres } | null = null,
 ): CarteEnsoleillement {
   const mLon = 111_320 * Math.cos((lat0 * Math.PI) / 180);
   const demi = Math.ceil(rayonM / cellule) * cellule;
@@ -122,8 +185,36 @@ export function calculerEnsoleillement(
       if (x * x + y * y > rayonM * rayonM) exclue[j * nx + i] = 1;
     }
 
+  // Canopée à sa maille native (≈ 1 m) : chaque pixel boisé, en mètres
+  // autour du site, avec sa hauteur et son essence. Gardée à sa finesse (et non
+  // ramenée aux cellules de 2 m) pour ne pas grossir les petits houppiers.
+  const ax: number[] = [], ay: number[] = [], ah: number[] = [], ar: number[] = [];
+  if (arbres) {
+    const g = arbres.canopee;
+    const marge = demi + MAX_SHADOW_M;
+    for (let jj = 0; jj < g.hauteur; jj++) {
+      const y = (g.nord - (jj + 0.5) * g.pasLat - lat0) * M_PAR_DEG_LAT;
+      if (Math.abs(y) > marge) continue;
+      for (let ii = 0; ii < g.largeur; ii++) {
+        const k = jj * g.largeur + ii;
+        const v = g.h[k];
+        if (!(v > 0)) continue;
+        const x = (g.ouest + (ii + 0.5) * g.pasLon - lon0) * mLon;
+        if (Math.abs(x) > marge) continue;
+        ax.push(x);
+        ay.push(y);
+        ah.push(v);
+        ar.push(g.resineux[k]);
+      }
+    }
+  }
+  const pasArbre = arbres ? Math.min(arbres.canopee.pasLat * M_PAR_DEG_LAT, cellule) : cellule;
+
   const heures = new Float32Array(n);
   const ombre = new Int32Array(n).fill(-1);
+  /** Lumière reçue au pas courant par les cellules ombrées par un arbre seulement (0 à 1). */
+  const lumiere = new Float32Array(n).fill(1);
+  const toucheArbre = new Int32Array(n).fill(-1);
   let jourH = 0;
   pas.forEach((p, k) => {
     if (p.elevationDeg <= 0.5) return;
@@ -150,7 +241,32 @@ export function calculerEnsoleillement(
         }
       }
     }
-    for (let i = 0; i < n; i++) if (ombre[i] !== k) heures[i] += p.dureeH;
+    if (arbres && ah.length) {
+      // Ombre de chaque houppier : segment de base / tan à sommet / tan,
+      // parcouru au pas de la canopée. Plusieurs houppiers sur une cellule : on
+      // retient le plus opaque (pas de cumul, pour ne pas assombrir à l'excès).
+      const { feuillus, resineux } = arbres.transmission;
+      for (let c = 0; c < ah.length; c++) {
+        const h = ah[c];
+        const t = ar[c] ? resineux : feuillus;
+        const d0 = Math.min((h * BASE_HOUPPIER) / tan, MAX_SHADOW_M);
+        const d1 = Math.min(h / tan, MAX_SHADOW_M);
+        for (let d = d0; d <= d1 + 1e-6; d += pasArbre) {
+          const i = Math.floor((ax[c] + ux * d + demi) / cellule);
+          const j = Math.floor((demi - (ay[c] + uy * d)) / cellule);
+          if (i < 0 || i >= nx || j < 0 || j >= ny) continue;
+          const q = j * nx + i;
+          if (toucheArbre[q] !== k) {
+            toucheArbre[q] = k;
+            lumiere[q] = t;
+          } else if (t < lumiere[q]) lumiere[q] = t;
+        }
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      if (ombre[i] === k) continue;
+      heures[i] += toucheArbre[i] === k ? p.dureeH * lumiere[i] : p.dureeH;
+    }
   });
   for (let i = 0; i < n; i++) if (exclue[i]) heures[i] = NaN;
   return { heures, nx, ny, cellule, demiCote: demi, jourH };

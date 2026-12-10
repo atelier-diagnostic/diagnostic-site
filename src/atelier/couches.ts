@@ -197,10 +197,10 @@ export const COUCHES: CoucheDef[] = [
     id: "ensoleillement",
     famille: "Soleil",
     titre: "Heures de soleil au sol",
-    source: "Calcul à partir des hauteurs BD TOPO®",
+    source: "Calcul à partir des hauteurs BD TOPO® et de la canopée LiDAR HD",
     active: false,
     opacite: 0.75,
-    note: "Durée d'ensoleillement du sol libre sur la journée choisie dans le panneau Soleil (ciel clair, pas de 15 min, cellules de 2 m). Ombres des bâtiments du périmètre seulement : arbres, relief et bâtiments hors périmètre ignorés ; toits exclus.",
+    note: "Durée d'ensoleillement du sol libre sur la journée choisie dans le panneau Soleil (ciel clair, pas de 15 min, cellules de 2 m). Ombres des bâtiments et, au choix, des arbres mesurés par le LiDAR HD (là où il est publié), houppiers semi-transparents selon l'essence et la saison (hypothèses affichées). Relief, arbres et bâtiments hors du cercle ignorés ; toits exclus.",
   },
   {
     id: "course",

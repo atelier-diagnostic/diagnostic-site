@@ -1133,3 +1133,18 @@ body[data-vue="atelier"] { overflow: hidden; }
 .cm-dialog input { font: inherit; font-weight: 400; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-strong, #ccc); background: transparent; color: inherit; }
 .cm-dialog .cm-etat { min-height: 1.4em; margin-top: 10px; }
 .cm-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+
+/* Photo aérienne : choix de la période et rideau de comparaison (10/12/2026). */
+.at-select { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.at-select select { min-width: 0; font: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--ink); }
+.at-rideau { position: absolute; inset: 0; pointer-events: none; }
+.at-rideau[hidden] { display: none; }
+.at-rideau-carte { position: absolute; inset: 0; }
+.at-rideau-poignee { position: absolute; top: 0; bottom: 0; width: 44px; margin-left: -22px; pointer-events: auto; cursor: ew-resize; touch-action: none; display: flex; justify-content: center; }
+.at-rideau-poignee::before { content: ""; width: 2px; height: 100%; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25); }
+.at-rideau-poignee span { position: absolute; top: 50%; width: 28px; height: 28px; margin-top: -14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
+.at-rideau-poignee span::before { content: "‹ ›"; display: block; text-align: center; line-height: 28px; font-size: 13px; color: #3a3a3c; letter-spacing: 2px; }
+.at-rideau-poignee:focus-visible span { outline: 2px solid var(--accent); }
+.at-rideau-etiq { position: absolute; top: 64px; padding: 2px 8px; border-radius: 999px; background: rgba(28, 28, 30, 0.72); color: #fff; font-size: 12px; }
+.at-rideau-g { left: 12px; }
+.at-rideau-d { right: 64px; }

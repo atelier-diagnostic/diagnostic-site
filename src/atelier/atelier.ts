@@ -17,6 +17,7 @@ import { disponibiliteLidar, texteDispoLidar, LIBELLE_DISPO_COURT } from "../cor
 import type { SiteContext } from "../core/types";
 import { fetchTrees, type ArbreOsm } from "../modules/soleil/fetch";
 import { creerCoucheCourseSoleil } from "./course-soleil";
+import { MILLESIMES, millesime as periodePhoto, tuilesMillesime, sonderMillesime, creerRideau, type Couverture } from "./photo-historique";
 import { transmissionFeuillus, TRANSMISSION, BASE_HOUPPIER, type CarteEnsoleillement, type PasSoleil } from "../map3d/ensoleillement";
 import { DEFAULT_HEIGHT_M, MAX_SHADOW_M, type ShadowBuilding } from "../map3d/shadows";
 import type { ShadowRequest, ShadowResponse } from "../map3d/shadow-worker";
@@ -256,6 +257,11 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   /** Réglages propres à la photo aérienne (0-1) : opacité sous le composé, couleurs, éclaircissement. */
   /** Réglages propres de la photo dessous, et opacité propre des noms du Plan IGN (29/11). */
   const photo = { opacite: 1, couleurs: 1, eclaircir: 0, noms: 1 };
+  /** Photo aérienne : millésime affiché (« actuelle » ou une période ancienne) et période comparée au rideau. */
+  let millesimePhoto = "actuelle";
+  let comparerAvec = "";
+  /** Couverture de chaque période au site courant, et jeu de tuiles qui répond. */
+  const couvertures = new Map<string, { couverture: Couverture | "test"; tms: string }>();
   const themesIgn = new Map<ThemeIgn, boolean>(THEMES_IGN.map((t) => [t.id, t.actif]));
   let couchesIgn: CoucheIgn[] | null = null;
 
@@ -267,6 +273,11 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         ? `<div class="segmented seg-sm" role="group" aria-label="Fond de carte">
             ${(Object.keys(FONDS) as Fond[]).map((k) => `<button type="button" data-fond="${k}" aria-pressed="${k === fond}">${FONDS[k].titre}</button>`).join("")}
           </div>
+          <label class="at-select" title="Photographies aériennes de l'IGN : actuelle ou anciennes (fonds de « Remonter le temps »). Les périodes non couvertes au site sont signalées."><span>Photo</span>
+            <select data-millesime aria-label="Date de la photo aérienne">${MILLESIMES.map((m) => `<option value="${m.id}">${m.titre}</option>`).join("")}</select></label>
+          <label class="at-select" title="Rideau : la période choisie à gauche, la carte actuelle à droite ; faites glisser la poignée"><span>Rideau</span>
+            <select data-rideau aria-label="Comparer avec une photo ancienne"><option value="">Sans comparaison</option>${MILLESIMES.filter((m) => m.id !== "actuelle").map((m) => `<option value="${m.id}">${m.titre}</option>`).join("")}</select></label>
+          <p class="at-note" data-millesime-note hidden></p>
           <div class="at-photo-reglages" hidden>
             <label class="at-opacite" data-ligne-photo-opacite><span>Photo</span>
               <input type="range" data-photo="opacite" min="0" max="100" step="5" value="100" aria-label="Opacité de la photo aérienne"><output>100 %</output></label>
@@ -1443,8 +1454,117 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
       root.querySelectorAll("[data-fond]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       await pret;
       appliquer("fond");
+      majRideau();
     }),
   );
+
+  // --- Photos aériennes anciennes et rideau de comparaison ---------------------
+  const selMillesime = q<HTMLSelectElement>("[data-millesime]");
+  const selRideau = q<HTMLSelectElement>("[data-rideau]");
+  const noteMillesime = q<HTMLElement>("[data-millesime-note]");
+  const rideau = creerRideau(map);
+  /** Teste la couverture de toutes les périodes anciennes au site (une tuile chacune, 3 à la fois). */
+  async function sonderMillesimes(ctx: SiteContext): Promise<void> {
+    const ici = () => !!site && site.lat === ctx.lat && site.lon === ctx.lon;
+    couvertures.clear();
+    for (const m of MILLESIMES) if (m.id !== "actuelle") couvertures.set(m.id, { couverture: "test", tms: m.tms });
+    majOptionsMillesimes();
+    const file = MILLESIMES.filter((m) => m.id !== "actuelle");
+    let i = 0;
+    await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        while (i < file.length) {
+          const m = file[i++];
+          const r = await sonderMillesime(m, ctx.lat, ctx.lon);
+          if (!ici()) return;
+          couvertures.set(m.id, r);
+          majOptionsMillesimes();
+        }
+      }),
+    );
+    // Le millésime affiché ou comparé a pu changer de jeu de tuiles : on le recharge.
+    if (ici()) {
+      if (millesimePhoto !== "actuelle") afficherMillesime();
+      majRideau();
+    }
+  }
+  const libelleCouverture = (id: string) => {
+    const c = couvertures.get(id)?.couverture;
+    return c === "non" ? " — non couvert ici" : c === "test" ? " — vérification…" : c === "inconnue" ? " — non vérifié" : "";
+  };
+  function majOptionsMillesimes(): void {
+    for (const sel of [selMillesime, selRideau])
+      for (const o of Array.from(sel.options)) {
+        if (!o.value || o.value === "actuelle") continue;
+        o.textContent = periodePhoto(o.value).titre + libelleCouverture(o.value);
+        o.disabled = couvertures.get(o.value)?.couverture === "non";
+      }
+    majNoteMillesime();
+  }
+  function majNoteMillesime(): void {
+    const id = comparerAvec || (millesimePhoto !== "actuelle" ? millesimePhoto : "");
+    const non = MILLESIMES.filter((m) => couvertures.get(m.id)?.couverture === "non").map((m) => m.titre);
+    const textes: string[] = [];
+    if (id) {
+      const m = periodePhoto(id);
+      const c = couvertures.get(id)?.couverture;
+      textes.push(
+        `${m.titre} : orthophotographie IGN${m.id < "2000" ? " (BD ORTHO® Historique)" : ""}${m.gris ? ", noir et blanc" : ""} ; date exacte de prise de vue selon le secteur, dans la période.` +
+          (c === "inconnue" ? " Couverture au site non vérifiée (service injoignable)." : ""),
+      );
+    }
+    if (non.length) textes.push(`Non couvert ici : ${non.join(", ")} (périodes encore en cours de constitution à l'IGN).`);
+    noteMillesime.textContent = textes.join(" ");
+    noteMillesime.hidden = !textes.length;
+  }
+  /** Remplace la source de la photo (le zoom maximal change selon la période). */
+  function afficherMillesime(): void {
+    const m = periodePhoto(millesimePhoto);
+    const tms = couvertures.get(m.id)?.tms ?? m.tms;
+    const avant = map.getStyle().layers.map((l) => l.id);
+    const suivante = avant[avant.indexOf("fond-photo") + 1];
+    map.removeLayer("fond-photo");
+    map.removeSource("photo");
+    map.addSource("photo", { type: "raster", tiles: [tuilesMillesime(m, tms)], tileSize: 256, maxzoom: m.zoomMax, attribution: "© IGN" });
+    map.addLayer({ id: "fond-photo", type: "raster", source: "photo", layout: { visibility: "none" }, paint: { "raster-opacity": 0.7 } }, suivante);
+    appliquer("fond");
+    majNoteMillesime();
+    majRideau();
+  }
+  /** Source de la photo affichée, pour la légende et les exports. */
+  const sourcePhoto = () => {
+    const m = periodePhoto(millesimePhoto);
+    return m.id === "actuelle" ? "IGN BD ORTHO®" : `IGN ${m.id < "2000" ? "BD ORTHO® Historique" : "orthophotographies"} ${m.titre}`;
+  };
+  /** Libellé du côté droit du rideau : ce que montre la carte principale. */
+  const libelleDroite = () =>
+    fond === "photo" || (fond === "compose" && photoDessous) ? `Photo ${periodePhoto(millesimePhoto).titre.toLowerCase()}` : "Carte actuelle";
+  function majRideau(): void {
+    if (!comparerAvec) {
+      if (rideau.ouvert()) rideau.fermer();
+      return;
+    }
+    const m = periodePhoto(comparerAvec);
+    const c = couvertures.get(m.id);
+    if (c?.couverture === "non") return;
+    rideau.ouvrir(tuilesMillesime(m, c?.tms ?? m.tms), m.zoomMax, m.titre, libelleDroite(), !!m.gris);
+  }
+  selMillesime.addEventListener("change", async () => {
+    millesimePhoto = selMillesime.value;
+    await pret;
+    // Choisir une période ancienne montre la photo : fond « Photo » si le fond n'en montre pas.
+    if (millesimePhoto !== "actuelle" && !(fond === "photo" || (fond === "compose" && photoDessous))) {
+      fond = "photo";
+      root.querySelectorAll("[data-fond]").forEach((x) => x.setAttribute("aria-pressed", String((x as HTMLElement).dataset.fond === "photo")));
+    }
+    afficherMillesime();
+  });
+  selRideau.addEventListener("change", async () => {
+    comparerAvec = selRideau.value;
+    await pret;
+    majRideau();
+    majNoteMillesime();
+  });
   root.querySelectorAll<HTMLButtonElement>("[data-colo]").forEach((b) =>
     b.addEventListener("click", async () => {
       coloration = b.dataset.colo as Coloration;
@@ -3949,6 +4069,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     });
     coucheCourse.setSite(ctx.lat, ctx.lon, ctx.radiusM ?? 150);
     coucheCourse.setMoment(dateInput.value || today(), Number(hourInput.value));
+    if (!memePoint) void sonderMillesimes(ctx);
     marker?.remove();
     marker = new maplibregl.Marker({ element: repere() }).setLngLat([ctx.lon, ctx.lat]).addTo(map);
     appliquer("repere");
@@ -4088,8 +4209,8 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         if (c.id === "fond") {
           if (fond !== "aucun")
             items.push({
-              titre: `Fond : ${FONDS[fond].titre}${fond === "compose" && photoDessous ? " sur photo aérienne" : ""}`,
-              source: fond === "plan" ? "IGN Plan" : fond === "compose" ? `Plan IGN vecteur${photoDessous ? ", IGN BD ORTHO®" : ""}` : "IGN BD ORTHO®",
+              titre: `Fond : ${FONDS[fond].titre}${fond === "compose" && photoDessous ? " sur photo aérienne" : ""}${millesimePhoto !== "actuelle" && (fond === "photo" || (fond === "compose" && photoDessous)) ? ` ${periodePhoto(millesimePhoto).titre}` : ""}`,
+              source: fond === "plan" ? "IGN Plan" : fond === "compose" ? `Plan IGN vecteur${photoDessous ? `, ${sourcePhoto()}` : ""}` : sourcePhoto(),
             });
           continue;
         }

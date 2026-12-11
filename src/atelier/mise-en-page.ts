@@ -359,12 +359,27 @@ export async function rendre(
   // Planche en plan : pas de terrain 3D (l'ombrage du relief reste).
   delete (style as { terrain?: unknown }).terrain;
 
+  // Noms et pictogrammes (couches « symbol ») : rendus à part, à la taille
+  // qu'ils ont à l'écran. Au zoom de l'impression (bien plus fort que celui de
+  // l'écran à 150 ou 300 dpi), le style de l'IGN ne montre plus les mêmes noms
+  // (communes, quartiers) et les textes font moins d'un millimètre. La carte des
+  // noms est donc rendue au zoom « écran » (texte de 12 px ≈ 3 mm, 96 px par
+  // pouce), avec une densité de pixels égale à dpi / 96, puis superposée.
+  const mmParPx = (mppMerc * Math.cos((centre.lat * Math.PI) / 180) * 1000) / r.echelle;
+  const k = Math.max(1, 25.4 / mmParPx / 96);
+  const symboles = (l: maplibregl.LayerSpecification) => l.type === "symbol";
+  const styleBase = { ...style, layers: k > 1.2 ? style.layers.filter((l) => !symboles(l)) : style.layers };
+  const styleNoms = { ...style, layers: k > 1.2 ? style.layers.filter(symboles) : [] };
+  // Marge autour de chaque morceau de la carte des noms (px écran) : un nom à
+  // cheval sur deux morceaux est placé dans les deux, et non coupé.
+  const MARGE_NOMS = 160;
+
   const div = document.createElement("div");
   div.style.cssText = `position:fixed;left:-${TUILE * 2}px;top:0;width:${TUILE}px;height:${TUILE}px;pointer-events:none;`;
   document.body.appendChild(div);
   const hors = new maplibregl.Map({
     container: div,
-    style,
+    style: styleBase,
     center: centre,
     zoom,
     pitch: 0,
@@ -376,8 +391,40 @@ export async function rendre(
     canvasContextAttributes: { preserveDrawingBuffer: true },
   });
   copierImages(map, hors);
+  let divNoms: HTMLDivElement | null = null;
+  let noms: maplibregl.Map | null = null;
+  if (styleNoms.layers.length) {
+    // Que des couches « symbol » : fond transparent.
+    const cote = Math.round(TUILE / k + 2 * MARGE_NOMS);
+    divNoms = document.createElement("div");
+    divNoms.style.cssText = `position:fixed;left:-${TUILE * 4}px;top:0;width:${cote}px;height:${cote}px;pointer-events:none;`;
+    document.body.appendChild(divNoms);
+    noms = new maplibregl.Map({
+      container: divNoms,
+      style: styleNoms,
+      center: centre,
+      zoom: zoom - Math.log2(k),
+      pitch: 0,
+      bearing: 0,
+      interactive: false,
+      attributionControl: false,
+      pixelRatio: k,
+      fadeDuration: 0,
+      canvasContextAttributes: { preserveDrawingBuffer: true },
+    });
+    copierImages(map, noms);
+  }
+  const attendre = (m: maplibregl.Map) =>
+    new Promise<void>((ok) => {
+      const t = setTimeout(ok, 20_000); // ne bloque pas sur une tuile perdue
+      m.once("idle", () => {
+        clearTimeout(t);
+        ok();
+      });
+      m.triggerRepaint();
+    });
   try {
-    await new Promise<void>((ok) => hors.once("load", () => ok()));
+    await Promise.all([hors, noms].filter((m): m is maplibregl.Map => !!m).map((m) => new Promise<void>((ok) => m.once("load", () => ok()))));
     if (arbres) {
       // La couche three.js n'est pas dans le style : on la recrée sur la carte hors écran.
       const couche = creerCoucheArbres3D("arbres-3d-impression");
@@ -395,18 +442,18 @@ export async function rendre(
         const mx = e.cx - e.larg / 2 + px * mppMerc;
         const my = e.cy + e.haut / 2 - py * mppMerc;
         hors.jumpTo({ center: merc2ll(mx, my), zoom });
-        await new Promise<void>((ok) => {
-          const t = setTimeout(ok, 20_000); // ne bloque pas sur une tuile perdue
-          hors.once("idle", () => {
-            clearTimeout(t);
-            ok();
-          });
-          hors.triggerRepaint();
-        });
+        noms?.jumpTo({ center: merc2ll(mx, my), zoom: zoom - Math.log2(k) });
+        await Promise.all([attendre(hors), ...(noms ? [attendre(noms)] : [])]);
         const c = document.createElement("canvas");
         c.width = Math.min(TUILE, pxW - i * TUILE);
         c.height = Math.min(TUILE, pxH - j * TUILE);
-        c.getContext("2d")!.drawImage(hors.getCanvas(), 0, 0, c.width, c.height, 0, 0, c.width, c.height);
+        const g = c.getContext("2d")!;
+        g.drawImage(hors.getCanvas(), 0, 0, c.width, c.height, 0, 0, c.width, c.height);
+        if (noms) {
+          // Même centre : le morceau occupe le milieu de la carte des noms.
+          const cn = noms.getCanvas();
+          g.drawImage(cn, Math.round((cn.width - TUILE) / 2), Math.round((cn.height - TUILE) / 2), c.width, c.height, 0, 0, c.width, c.height);
+        }
         surMorceau(c, i * TUILE, j * TUILE);
         progres(++fait, nx * ny);
       }
@@ -414,6 +461,8 @@ export async function rendre(
   } finally {
     hors.remove();
     div.remove();
+    noms?.remove();
+    divNoms?.remove();
   }
 }
 

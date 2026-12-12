@@ -93,7 +93,7 @@ export const COUCHES: CoucheDef[] = [
     source: "IGN LiDAR HD (MNT 50 cm), complété par le RGE ALTI®",
     active: false,
     opacite: 0.4,
-    note: "En 3D, toutes les couches se posent sur le relief (exagération réglable) ; l'opacité règle l'ombrage, visible aussi en 2D. Altitudes du LiDAR HD là où il est publié (talus, fossés, digues lisibles), sinon du RGE ALTI ; la part LiDAR de la vue est indiquée. Les calculs d'ombres et d'heures de soleil au sol restent faits sur sol plat ; le relief lointain est dans le module Soleil.",
+    note: "En 3D, toutes les couches se posent sur le relief (exagération réglable) ; l'opacité règle l'ombrage, visible aussi en 2D. Altitudes du LiDAR HD là où il est publié (talus, fossés, digues lisibles), sinon du RGE ALTI ; la part LiDAR de la vue est indiquée. L'ombre du terrain a sa couche (thème Soleil) et entre dans les heures de soleil au sol ; l'ombre des bâtiments et des arbres reste calculée comme sur sol plat.",
   },
   {
     id: "courbes",
@@ -191,7 +191,16 @@ export const COUCHES: CoucheDef[] = [
     source: "Calcul à partir des hauteurs BD TOPO® et des arbres (LiDAR HD ou OSM)",
     active: false,
     opacite: 0.4,
-    note: "Bâtiments et arbres, sol plat, toits plats, relief non pris en compte. Ombre des arbres indicative quand leur taille n'est pas renseignée. La lumière de la carte suit le soleil.",
+    note: "Bâtiments et arbres, sol plat, toits plats (l'ombre du terrain est une couche à part). Ombre des arbres indicative quand leur taille n'est pas renseignée. La lumière de la carte suit le soleil.",
+  },
+  {
+    id: "ombre-relief",
+    famille: "Soleil",
+    titre: "Ombre du relief",
+    source: "Calcul à partir du RGE ALTI® (IGN)",
+    active: false,
+    opacite: 0.45,
+    note: "Sol où le soleil, à l'heure choisie, est caché par le terrain : colline, crête, ou pente tournée à l'opposé du soleil. Horizon calculé en chaque point (72 directions, jusqu'à 20 km, courbure de la Terre), relief du RGE ALTI lu à environ 5 à 20 m près autour du site et 100 m au loin. Modèle de terrain nu : bâtiments et arbres sont dans « Ombres portées ». Hors de France (RGE ALTI absent), le relief n'est pas compté.",
   },
   {
     id: "ensoleillement",
@@ -200,7 +209,7 @@ export const COUCHES: CoucheDef[] = [
     source: "Calcul à partir des hauteurs BD TOPO® et de la canopée LiDAR HD",
     active: false,
     opacite: 0.75,
-    note: "Durée d'ensoleillement du sol libre sur la journée choisie dans le panneau Soleil (ciel clair, pas de 15 min, cellules de 2 m). Ombres des bâtiments et, au choix, des arbres mesurés par le LiDAR HD (là où il est publié), houppiers semi-transparents selon l'essence et la saison (hypothèses affichées). Relief, arbres et bâtiments hors du cercle ignorés ; toits exclus.",
+    note: "Durée d'ensoleillement du sol libre sur la journée choisie dans le panneau Soleil (ciel clair, pas de 15 min, cellules de 2 m). Ombres des bâtiments, du relief (horizon du RGE ALTI en chaque point) et, au choix, des arbres mesurés par le LiDAR HD (là où il est publié), houppiers semi-transparents selon l'essence et la saison (hypothèses affichées). Ombres des bâtiments et des arbres calculées comme sur sol plat ; arbres et bâtiments hors du cercle ignorés ; toits exclus.",
   },
   {
     id: "course",

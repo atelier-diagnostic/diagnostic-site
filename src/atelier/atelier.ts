@@ -17,6 +17,8 @@ import { disponibiliteLidar, texteDispoLidar, LIBELLE_DISPO_COURT } from "../cor
 import type { SiteContext } from "../core/types";
 import { fetchTrees, type ArbreOsm } from "../modules/soleil/fetch";
 import { creerCoucheCourseSoleil } from "./course-soleil";
+import { horizonsSite, type HorizonSite } from "./relief-horizon";
+import { ombreRelief } from "../map3d/horizon-relief";
 import { MILLESIMES, millesime as periodePhoto, tuilesMillesime, sonderMillesime, creerRideau, type Couverture } from "./photo-historique";
 import { transmissionFeuillus, TRANSMISSION, BASE_HOUPPIER, type CarteEnsoleillement, type PasSoleil } from "../map3d/ensoleillement";
 import { DEFAULT_HEIGHT_M, MAX_SHADOW_M, type ShadowBuilding } from "../map3d/shadows";
@@ -1159,13 +1161,22 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     if (id === "ombres" && !e.actif) eclairer(null);
     if (id === "ombres" || id === "course") {
       // Le panneau date / heure sert aux ombres et à la course du soleil.
-      soleilPanel.hidden = !(etat.get("ombres")!.actif || etat.get("course")!.actif || etat.get("ensoleillement")!.actif);
+      soleilPanel.hidden = !panneauSoleilUtile();
       if (e.actif) demanderOmbres();
     }
     if (id === "ensoleillement") {
-      soleilPanel.hidden = !(etat.get("ombres")!.actif || etat.get("course")!.actif || e.actif);
+      soleilPanel.hidden = !panneauSoleilUtile();
       if (e.actif) void chargerCouche("bati").then(demanderCumul);
+      if (e.actif && site) preparerRelief(site);
     }
+    if (id === "ombre-relief") {
+      soleilPanel.hidden = !panneauSoleilUtile();
+      if (e.actif && site) preparerRelief(site);
+      majOmbreRelief();
+    }
+  }
+  function panneauSoleilUtile(): boolean {
+    return ["ombres", "course", "ensoleillement", "ombre-relief"].some((c) => etat.get(c)!.actif);
   }
   function compter(): void {
     const n = [...etat.values()].filter((e) => e.actif).length;
@@ -2649,7 +2660,91 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     coucheMaquette.setSoleil({ azimut: sun.azimuthDeg, hauteur: el, couleur: hex, intensite: t });
   }
 
+  // --- Ombre du relief : horizons calculés une fois par site, ombre à l'heure choisie ---
+  let horizonRelief: HorizonSite | null = null;
+  /** Site et rayon du calcul d'horizons en cours ou fait (pour ne pas le relancer). */
+  let reliefDemande: { lat: number; lon: number; r: number; statut: "calcul" | "ok" | "erreur" } | null = null;
+  const rayonRelief = (ctx: SiteContext) => ctx.radiusM ?? 150;
+  function preparerRelief(ctx: SiteContext): void {
+    const r = rayonRelief(ctx);
+    if (reliefDemande && reliefDemande.lat === ctx.lat && reliefDemande.lon === ctx.lon && reliefDemande.r === r && reliefDemande.statut !== "erreur") return;
+    const d = { lat: ctx.lat, lon: ctx.lon, r, statut: "calcul" as "calcul" | "ok" | "erreur" };
+    reliefDemande = d;
+    horizonRelief = null;
+    workerCumul.postMessage({ kind: "relief", horizon: null, lat0: ctx.lat, lon0: ctx.lon } satisfies ShadowRequest);
+    majOmbreRelief();
+    horizonsSite(ctx.lat, ctx.lon, r, (t) => {
+      if (reliefDemande === d) etatCouche("ombre-relief", t);
+    }).then(
+      (res) => {
+        if (reliefDemande !== d) return;
+        d.statut = "ok";
+        horizonRelief = res;
+        // Copie pour le worker des heures de soleil (la grille reste ici pour l'ombre à l'heure).
+        workerCumul.postMessage({ kind: "relief", horizon: res.horizon, lat0: res.lat0, lon0: res.lon0 } satisfies ShadowRequest);
+        majOmbreRelief();
+        demanderCumul();
+      },
+      (err) => {
+        if (reliefDemande !== d) return;
+        d.statut = "erreur";
+        etatCouche("ombre-relief", `Relief indisponible pour le moment (${(err as Error).message}) : ombre du terrain non calculée, ce n'est pas une absence de relief.`);
+        demanderCumul();
+      },
+    );
+  }
+  /** Dessine l'ombre du relief pour le soleil de l'heure choisie. */
+  function majOmbreRelief(): void {
+    const e = etat.get("ombre-relief")!;
+    const hr = horizonRelief;
+    if (!e.actif || !site || !hr || hr.lat0 !== site.lat || hr.lon0 !== site.lon) {
+      if (map.getLayer("ombre-relief")) map.setLayoutProperty("ombre-relief", "visibility", "none");
+      return;
+    }
+    const sun = sunAtLegalTime(site.lat, site.lon, dateInput.value || today(), Number(hourInput.value));
+    const g = hr.horizon;
+    const toile = document.createElement("canvas");
+    toile.width = g.n;
+    toile.height = g.n;
+    const c2 = toile.getContext("2d")!;
+    const img = c2.createImageData(g.n, g.n);
+    let ombre = 0, couverts = 0;
+    if (sun.elevationDeg > 0.5) {
+      const o = ombreRelief(g, sun.azimuthDeg, sun.elevationDeg);
+      for (let k = 0; k < o.length; k++) {
+        if (o[k] === 2) continue;
+        couverts++;
+        if (o[k] === 1) {
+          ombre++;
+          img.data.set([31, 42, 68, 255], k * 4);
+        }
+      }
+    }
+    c2.putImageData(img, 0, 0);
+    const mLon = 111_320 * Math.cos((site.lat * Math.PI) / 180);
+    const coin = (x: number, y: number): [number, number] => [site!.lon + x / mLon, site!.lat + y / 110_540];
+    const d = g.demi;
+    const coords: [[number, number], [number, number], [number, number], [number, number]] = [coin(-d, d), coin(d, d), coin(d, -d), coin(-d, -d)];
+    const src = map.getSource("ombre-relief") as maplibregl.ImageSource | undefined;
+    if (src) src.updateImage({ url: toile.toDataURL(), coordinates: coords });
+    else {
+      map.addSource("ombre-relief", { type: "image", url: toile.toDataURL(), coordinates: coords });
+      map.addLayer({ id: "ombre-relief", type: "raster", source: "ombre-relief", paint: { "raster-opacity": e.opacite, "raster-fade-duration": 0 } }, map.getLayer("ombres") ? "ombres" : "cadastre");
+    }
+    map.setLayoutProperty("ombre-relief", "visibility", "visible");
+    map.setPaintProperty("ombre-relief", "raster-opacity", e.opacite);
+    const fr = (v: number) => v.toLocaleString("fr-FR", { maximumFractionDigits: 0 });
+    etatCouche(
+      "ombre-relief",
+      sun.elevationDeg <= 0.5
+        ? "Soleil sous l'horizon à cette heure."
+        : `${fr(couverts ? (ombre / couverts) * 100 : 0)} % du carré de ${fr(2 * d)} m à l'ombre du relief à cette heure (soleil à ${fr(sun.elevationDeg)}°).` +
+            (hr.couverture < 0.98 ? ` Relief connu sur ${fr(hr.couverture * 100)} % des points (RGE ALTI absent ailleurs : non compté).` : ""),
+    );
+  }
+
   function demanderOmbres(): void {
+    majOmbreRelief();
     const actif = etat.get("ombres")!.actif;
     const s0 = soleil();
     if (actif && s0) {
@@ -2691,6 +2786,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
   let canopeeSoleil: { ctx: SiteContext; statut: "attente" | "ok" | "absente" | "erreur"; couverturePct?: number; millesime?: string } | null = null;
   /** Ce que porte le dernier calcul demandé (pour le texte affiché avec la carte). */
   let cumulAvecArbres: { feuillus: number } | null = null;
+  let cumulAvecRelief = false;
   function preparerCanopeeSoleil(ctx: SiteContext): void {
     if (canopeeSoleil?.ctx === ctx && canopeeSoleil.statut !== "erreur") return;
     canopeeSoleil = { ctx, statut: "attente" };
@@ -2738,6 +2834,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
         rayonM: Math.min(site.radiusM ?? 150, 500),
         pas,
         transmission: cumulAvecArbres ? { feuillus: cumulAvecArbres.feuillus, resineux: TRANSMISSION.resineux } : null,
+        relief: (cumulAvecRelief = !!horizonRelief && horizonRelief.lat0 === site.lat && horizonRelief.lon0 === site.lon),
       } satisfies ShadowRequest);
     }, 250);
   }
@@ -2779,7 +2876,12 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     const pct = (n: number) => (libre ? Math.round((n / libre) * 100) : 0);
     etatCouche(
       "ensoleillement",
-      `Le ${jour} (jour de ${c.jourH.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} h) : ${pct(plus2)} % du sol libre du périmètre reçoit au moins 2 h de soleil, ${pct(moins2)} % moins de 2 h. Repère : le guide britannique BRE 209 vise au moins 2 h de soleil le 21 mars sur la moitié d'un espace extérieur.`,
+      `Le ${jour} (jour de ${c.jourH.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} h) : ${pct(plus2)} % du sol libre du périmètre reçoit au moins 2 h de soleil, ${pct(moins2)} % moins de 2 h. Repère : le guide britannique BRE 209 vise au moins 2 h de soleil le 21 mars sur la moitié d'un espace extérieur.` +
+        (cumulAvecRelief
+          ? " Relief compté (horizon du RGE ALTI en chaque point)."
+          : reliefDemande?.statut === "calcul"
+            ? " Relief en cours de calcul : carte provisoire sans l'ombre du terrain."
+            : " Relief non compté (indisponible pour le moment)."),
     );
     noteArbresSoleil();
   }
@@ -4083,6 +4185,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     batimentsEnvoyes = false;
     for (const id of ["bati", "arbres", "vegetation", "ombres", "canopee"]) if (etat.get(id)!.actif) void chargerCouche(id);
     if (etat.get("ensoleillement")!.actif) void chargerCouche("bati");
+    if (etat.get("ensoleillement")!.actif || etat.get("ombre-relief")!.actif) preparerRelief(ctx);
     if (etat.get("courbes")!.actif) void dessinerCourbes();
     if (etat.get("isochrones")!.actif) void dessinerIsochrones();
     if (etat.get("equipements")!.actif) void dessinerEquipements();

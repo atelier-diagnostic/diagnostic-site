@@ -14,12 +14,16 @@
 // lumière. Un houppier n'est pas opaque : la cellule ombrée reçoit la part de
 // lumière transmise (constantes ci-dessous, hypothèses déclarées).
 //
-// Limites : sol plat, toits plats, relief ignoré (il est dans le module
-// Soleil), ciel clair (pas de nuages), arbres et bâtiments hors du cercle
-// ignorés. La base des houppiers et leur transparence sont estimées, pas
+// Relief (si fourni) : un point est à l'ombre quand le soleil est sous
+// l'horizon du terrain vu de ce point (horizon-relief.ts).
+//
+// Limites : toits plats, ombres des bâtiments et des arbres calculées comme
+// sur sol plat (même dans une pente), ciel clair (pas de nuages), arbres et
+// bâtiments hors du cercle ignorés. La base des houppiers et leur transparence sont estimées, pas
 // mesurées : le LiDAR aérien voit le dessus des arbres, pas leur dessous.
 
 import { DEFAULT_HEIGHT_M, MAX_SHADOW_M, type ShadowBuilding } from "./shadows";
+import { ombreRelief, type HorizonGrille } from "./horizon-relief";
 
 type XY = [number, number];
 
@@ -160,6 +164,7 @@ export function calculerEnsoleillement(
   pas: PasSoleil[],
   cellule = 2,
   arbres: { canopee: CanopeeGrille; transmission: TransmissionArbres } | null = null,
+  relief: HorizonGrille | null = null,
 ): CarteEnsoleillement {
   const mLon = 111_320 * Math.cos((lat0 * Math.PI) / 180);
   const demi = Math.ceil(rayonM / cellule) * cellule;
@@ -216,6 +221,15 @@ export function calculerEnsoleillement(
   const lumiere = new Float32Array(n).fill(1);
   const toucheArbre = new Int32Array(n).fill(-1);
   let jourH = 0;
+  // Relief : point d'horizon le plus proche de chaque cellule (même repère métrique centré sur le site).
+  const pointRelief = relief ? new Int32Array(n) : null;
+  if (relief && pointRelief)
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const x = -demi + (i + 0.5) * cellule, y = demi - (j + 0.5) * cellule;
+        const hi = Math.floor((x + relief.demi) / relief.pas), hj = Math.floor((relief.demi - y) / relief.pas);
+        pointRelief[j * nx + i] = hi < 0 || hj < 0 || hi >= relief.n || hj >= relief.n ? -1 : hj * relief.n + hi;
+      }
   pas.forEach((p, k) => {
     if (p.elevationDeg <= 0.5) return;
     jourH += p.dureeH;
@@ -261,6 +275,14 @@ export function calculerEnsoleillement(
             lumiere[q] = t;
           } else if (t < lumiere[q]) lumiere[q] = t;
         }
+      }
+    }
+    if (relief && pointRelief) {
+      // Soleil derrière le relief : ombre pleine, comme celle d'un bâtiment.
+      const derriere = ombreRelief(relief, p.azimuthDeg, p.elevationDeg);
+      for (let i = 0; i < n; i++) {
+        const q = pointRelief[i];
+        if (q >= 0 && derriere[q] === 1) ombre[i] = k;
       }
     }
     for (let i = 0; i < n; i++) {

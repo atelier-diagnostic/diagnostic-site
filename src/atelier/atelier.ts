@@ -537,6 +537,7 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
           </div>
           <button type="button" class="at-lien" data-coupe-inverser title="Inverser A et B : regarder de l'autre côté du plan de coupe">⇄ <span class="at-coupe-regard"></span></button>
           <span class="at-coupe-actions">
+            <button type="button" class="at-lien" data-coupe-perspective title="Coupe perspective : la ville vue au-delà du plan, en 3D au trait">Perspective</button>
             <button type="button" class="at-lien" data-coupe-export="svg" title="Profil en SVG (vectoriel, pour la mise en page)">SVG</button>
             <button type="button" class="at-lien" data-coupe-export="csv" title="Distances et altitudes (tableur)">CSV</button>
             <button type="button" class="at-lien" data-coupe-nouvelle>Nouvelle</button>
@@ -2355,6 +2356,25 @@ export function createAtelier(root: HTMLElement, options: OptionsAtelier = {}): 
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
+  q<HTMLButtonElement>("[data-coupe-perspective]").addEventListener("click", async (ev) => {
+    if (!profil || !site) return;
+    const btn = ev.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    try {
+      const { ouvrirCoupePerspective } = await import("./vue-coupe-perspective");
+      await ouvrirCoupePerspective({
+        a: profil.a,
+        b: profil.b,
+        source: sourceAlt,
+        bati: batiCoupe ? dernierBati : null,
+        arbres: derniersArbres?.arbres ?? [],
+        label: site.label,
+        profondeur: profondeurCoupe > 30 ? 200 : 100,
+      });
+    } finally {
+      btn.disabled = false;
+    }
+  });
   root.querySelectorAll<HTMLButtonElement>("[data-coupe-export]").forEach((b) =>
     b.addEventListener("click", () => {
       if (!profil) return;

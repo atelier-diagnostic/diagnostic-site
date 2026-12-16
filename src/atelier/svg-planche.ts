@@ -26,7 +26,7 @@ import {
 import type { ArbreOsm } from "../modules/soleil/fetch";
 import { gabaritArbre, arbresADessiner } from "./arbres3d";
 import {
-  eclater, typeDeBase, dansRect, KMM as KMM_HAB, n2, echapper, fabriqueIds, tracePolyligne, tracePolygone, ouvrirCalque, couleur, evaluateur, nombre,
+  eclater, typeDeBase, dansRect, decouperAnneau, fusionnerMorceaux, KMM as KMM_HAB, n2, echapper, fabriqueIds, tracePolyligne, tracePolygone, ouvrirCalque, couleur, evaluateur, nombre,
   zipper, dessinerCouche, opa, type Pt, type Rect, type EntiteStyle, type EntitePage, type CoucheStyle,
 } from "./svg-outils";
 
@@ -407,13 +407,33 @@ export async function exporterSvg(c: ContexteSvg): Promise<{ blob: Blob; ext: "s
           if (col && a > 0) contenu = `<rect x="${n2(zone.x0)}" y="${n2(zone.y0)}" width="${n2(g.carteW)}" height="${n2(g.carteH)}" fill="${col.hex}"${a < 0.999 ? ` fill-opacity="${opa(a)}"` : ""}/>`;
         } else if (l.source && sources[l.source]?.type === "vector") {
           const entites: EntitePage[] = [];
+          // Polygones (parcelles, bâti…) : chaque tuile n'en livre qu'un
+          // morceau. On coupe chaque morceau à sa tuile puis on recolle ceux
+          // d'une même entité : une surface fermée par parcelle, que l'on peut
+          // remplir dans Illustrator (au lieu de traits ouverts par tuile).
+          const surfaces = new Map<string, { f: maplibregl.GeoJSONFeature; morceaux: Pt[][][] }>();
           for (const m of morceaux.get(l.id) ?? []) {
             const geo = projeter(m.f.geometry);
             const [a, b] = [mercVersPage(m.tuile.o, m.tuile.n), mercVersPage(m.tuile.e, m.tuile.s)];
             const rect: Rect = { x0: Math.max(zone.x0, a[0]), y0: Math.max(zone.y0, a[1]), x1: Math.min(zone.x1, b[0]), y1: Math.min(zone.y1, b[1]) };
             if (rect.x0 >= rect.x1 || rect.y0 >= rect.y1) continue;
+            if (geo.polygones.length && !geo.lignes.length && !geo.points.length) {
+              // Clé : les attributs (identifiant de parcelle…), sûrs d'une tuile à
+              // l'autre ; l'identifiant d'entité seulement à défaut.
+              const attrs = m.f.properties && Object.keys(m.f.properties).length ? JSON.stringify(m.f.properties) : "";
+              const cle = attrs || (m.f.id != null ? `#${m.f.id}` : `?${surfaces.size}`);
+              const surf = surfaces.get(cle) ?? { f: m.f, morceaux: [] };
+              for (const p of geo.polygones) {
+                const exterieur = decouperAnneau(p[0] ?? [], rect);
+                if (exterieur.length) surf.morceaux.push([exterieur, ...p.slice(1).map((r) => decouperAnneau(r, rect)).filter((r) => r.length)]);
+              }
+              if (surf.morceaux.length) surfaces.set(cle, surf);
+              continue;
+            }
             entites.push({ type: typeDeBase(m.f.geometry.type), properties: m.f.properties ?? {}, id: m.f.id, geo, rect });
           }
+          for (const { f, morceaux: ms } of surfaces.values())
+            entites.push({ type: "Polygon", properties: f.properties ?? {}, id: f.id, geo: { polygones: fusionnerMorceaux(ms), lignes: [], points: [] }, rect: zone, surfaceEntiere: true });
           contenu = dessinerCouche(l, entites, zoomRef);
         } else if (l.source) {
           const entites: EntitePage[] = [];

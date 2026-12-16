@@ -3,6 +3,7 @@
 // des styles MapLibre pour une entité, archive ZIP.
 
 import { normalizePropertyExpression, featureFilter, latest, Color, Formatted } from "@maplibre/maplibre-gl-style-spec";
+import polygonClipping, { type Polygon } from "polygon-clipping";
 
 export type Pt = [number, number];
 export interface Rect {
@@ -78,6 +79,20 @@ export function decouperLigne(ligne: Pt[], r: Rect): Pt[][] {
   }
   clore();
   return morceaux;
+}
+
+/** Recolle les morceaux d'un même polygone venus de tuiles voisines (chacun
+ * déjà coupé à sa tuile) : une surface d'un seul tenant par entité, aux
+ * anneaux fermés, au lieu d'un morceau par tuile. */
+export function fusionnerMorceaux(morceaux: Pt[][][]): Pt[][][] {
+  const ouverts = (p: Pt[][]) => p.map((a) => (a.length > 1 && a[0][0] === a[a.length - 1][0] && a[0][1] === a[a.length - 1][1] ? a.slice(0, -1) : a));
+  if (morceaux.length <= 1) return morceaux.map(ouverts);
+  try {
+    const [premier, ...autres] = morceaux.map((p) => p.map((a) => (a.length && (a[0][0] !== a[a.length - 1][0] || a[0][1] !== a[a.length - 1][1]) ? [...a, a[0]] : a)) as Polygon);
+    return (polygonClipping.union(premier, ...autres) as Pt[][][]).map(ouverts);
+  } catch {
+    return morceaux.map(ouverts);
+  }
 }
 
 export const dansRect = (p: Pt, r: Rect) => p[0] >= r.x0 && p[0] <= r.x1 && p[1] >= r.y0 && p[1] <= r.y1;
@@ -290,6 +305,9 @@ export interface EntitePage extends EntiteStyle {
   geo: { polygones: Pt[][][]; lignes: Pt[][]; points: Pt[] };
   /** Rectangle de découpe (zone carte, ou zone carte ∩ tuile d'origine). */
   rect: Rect;
+  /** Polygone entier (recollé entre tuiles) : en couche « line », ses anneaux
+   * sont tracés fermés, coupés au cadre, pour pouvoir être remplis. */
+  surfaceEntiere?: boolean;
 }
 
 export const opa = (a: number) => (Math.round(Math.max(0, Math.min(1, a)) * 1000) / 1000).toString();
@@ -330,11 +348,23 @@ export function dessinerCouche(couche: CoucheStyle, entites: EntitePage[], zoom:
       const tirets = tableau(ev.paint("line-dasharray", e));
       const cap = texte(ev.layout("line-cap", e)) || "butt";
       const join = texte(ev.layout("line-join", e)) || "miter";
-      const lignes = [...e.geo.lignes, ...e.geo.polygones.flatMap((p) => p.map((r) => (r.length && (r[0][0] !== r[r.length - 1][0] || r[0][1] !== r[r.length - 1][1]) ? [...r, r[0]] : r)))];
-      const d = lignes.flatMap((l) => decouperLigne(l, e.rect)).map(tracePolyligne).join("");
+      // Anneaux : un tracé fermé (Z) quand l'anneau tient dans le cadre, ou
+      // quand le polygone est entier (cadastre) ; sinon, morceaux ouverts
+      // coupés au cadre, sans trait le long du bord.
+      const ouverts: Pt[][] = [...e.geo.lignes];
+      const fermes: Pt[][] = [];
+      for (const r of e.geo.polygones.flat()) {
+        if (r.length < 3) continue;
+        if (r.every((p) => dansRect(p, e.rect))) fermes.push(r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? r.slice(0, -1) : r);
+        else if (e.surfaceEntiere) {
+          const c = decouperAnneau(r, e.rect);
+          if (c.length) fermes.push(c);
+        } else ouverts.push(r[0][0] !== r[r.length - 1][0] || r[0][1] !== r[r.length - 1][1] ? [...r, r[0]] : r);
+      }
+      const d = ouverts.flatMap((l) => decouperLigne(l, e.rect)).map(tracePolyligne).join("") + (fermes.length ? tracePolygone(fermes) : "");
       if (!d) continue;
       out.push(
-        `<path d="${d}" fill="none"${attrsTrait(c.hex, a, w)}${cap !== "butt" ? ` stroke-linecap="${cap}"` : ""}${join !== "miter" ? ` stroke-linejoin="${join === "bevel" ? "bevel" : "round"}"` : ""}` +
+        `<path d="${d}" fill="none"${fermes.length ? ` fill-rule="evenodd"` : ""}${attrsTrait(c.hex, a, w)}${cap !== "butt" ? ` stroke-linecap="${cap}"` : ""}${join !== "miter" ? ` stroke-linejoin="${join === "bevel" ? "bevel" : "round"}"` : ""}` +
           (tirets && tirets.length ? ` stroke-dasharray="${tirets.map((t) => n2(Math.max(0.01, t * w))).join(" ")}"` : "") +
           `/>`,
       );
